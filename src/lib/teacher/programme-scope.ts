@@ -9,7 +9,7 @@ export function isSeerahParentalTeacher(user: TeacherIdentity) {
 /** Old assignments must not restore subjects the teacher no longer teaches. */
 export function canSeeTeacherProgramme(user: TeacherIdentity, programme: Programme) {
   if (!isSeerahParentalTeacher(user)) return true;
-  return /^(seerah|parental|parenting)(-|$)/i.test(programme.slug.trim());
+  return /^(seerah|arabic|parental|parenting)(-|$)/i.test(programme.slug.trim());
 }
 
 export function scopeTeacherAssignments<T extends { program: Programme }>(user: TeacherIdentity, assignments: T[]) {
