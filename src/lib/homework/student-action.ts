@@ -41,8 +41,9 @@ async function submitHomework(form: FormData, role: "PARENT" | "STUDENT") {
     if (!uploaded.webViewLink) redirect(destination + "&error=upload");
     attachmentFiles.push({ name: file.name, url: uploaded.webViewLink });
   }
-  const submission = await saveHomeworkSubmission({ assignmentId: assignment.id, studentId: student.id, enrollmentId: enrollment.id, submissionText: text, attachmentFiles }).catch(error => {
+  const submission = await saveHomeworkSubmission({ assignmentId: assignment.id, studentId: student.id, enrollmentId: enrollment.id, submissionText: text, attachmentFiles, removeAttachmentUrls: form.getAll("removeAttachmentUrl").map(String) }).catch(error => {
     if (error instanceof Error && error.message === "Add an answer or upload a file before submitting.") redirect(destination + "&error=empty");
+    if (error instanceof Error && /reviewed|submitted file changed/.test(error.message)) redirect(destination + "&error=reviewed");
     throw error;
   });
   await awardHousePointsOnce({ studentId: student.id, points: HOUSE_POINT_RULES.HOMEWORK_SUBMITTED.points, reason: `${HOUSE_POINT_RULES.HOMEWORK_SUBMITTED.label}: ${assignment.title}`, sourceType: "HOMEWORK_SUBMITTED", sourceId: assignment.id, notificationHref: `/student/homework?task=${encodeURIComponent(id)}` });
