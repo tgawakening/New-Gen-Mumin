@@ -1,3 +1,4 @@
+import { trackerMonthWindow } from "@/lib/community/tracker-month";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { MissionKind, MissionQuestionType, MissionStatus } from "@prisma/client";
@@ -167,10 +168,7 @@ export default async function TeacherMissionsPage({ searchParams }: PageProps) {
     const taskPoints = 10;
     const basePoints = 5;
     const trackerMonth = String(formData.get("trackerMonth") || "");
-    if (!/^\d{4}-\d{2}$/.test(trackerMonth)) throw new Error("Choose the tracker month.");
-    const [trackerYear, trackerMonthNumber] = trackerMonth.split("-").map(Number);
-    const opensAt = new Date(trackerMonth + "-01T00:00:00+05:00");
-    const closesAt = new Date(Date.UTC(trackerYear, trackerMonthNumber, 1) - 1);
+    const { opensAt, closesAt } = trackerMonthWindow(trackerMonth);
 
     const isPublished = formData.get("isPublished") === "on";
     const tracker = await db.mission.create({
@@ -528,7 +526,7 @@ export default async function TeacherMissionsPage({ searchParams }: PageProps) {
             </label>
             <SunnahTrackerTaskBuilder />
             <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_220px]">
-              <label className="grid gap-2 text-sm font-semibold text-[#22304a]">Motivational Qur\'an verse or Hadith<textarea name="motivationText" rows={2} defaultValue={DEFAULT_SUNNAH_MOTIVATION} className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" /></label>
+              <label className="grid gap-2 text-sm font-semibold text-[#22304a]">Motivational Qur&apos;an verse or Hadith<textarea name="motivationText" rows={2} defaultValue={DEFAULT_SUNNAH_MOTIVATION} className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" /></label>
               <label className="grid gap-2 text-sm font-semibold text-[#22304a]">Source<input name="motivationSource" defaultValue={DEFAULT_SUNNAH_SOURCE} placeholder="Qur\'an 3:31 or Hadith source" className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" /></label>
             </div>
             <div className="grid gap-4 sm:grid-cols-[140px_140px_1fr]">

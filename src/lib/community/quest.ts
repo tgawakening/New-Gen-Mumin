@@ -1,3 +1,4 @@
+import { ensureCurrentSunnahTrackers } from "@/lib/community/tracker-rollover";
 import { pointActivityReason } from "@/lib/community/point-display";
 import "server-only";
 
@@ -134,6 +135,7 @@ export async function ensureStudentHouse(studentId: string) {
 export async function getStudentQuestData(studentId: string, programIds: string[], options: { includeCommunity?: boolean } = {}) {
   const membership = await ensureStudentHouse(studentId);
   const now = new Date();
+  await ensureCurrentSunnahTrackers(programIds, now);
   const missions = await db.mission.findMany({
     where: {
       status: MissionStatus.PUBLISHED,

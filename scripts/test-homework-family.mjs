@@ -14,6 +14,7 @@ function load(file, deps) {
   return exports;
 }
 const attachments = load('src/lib/homework/attachments.ts', {});
+const submissionFields = load('src/components/dashboard/family/HomeworkSubmissionFields.tsx', {});
 const submittedFiles = load('src/components/dashboard/family/HomeworkSubmittedFiles.tsx', { '@/lib/homework/attachments': attachments });
 const wrapper = ({ children }) => React.createElement('section', null, children);
 const link = ({ children, href }) => React.createElement('a', { href }, children);
@@ -27,7 +28,7 @@ function pageFixture(role = 'STUDENT', { locked = false, submissions = [] } = {}
     '@/lib/dashboard/family': { getStudentDashboardData: async () => ({ child }), getParentDashboardData: async () => ({ children: [child], pendingReason: null }) },
     '@/lib/dashboard/family-nav': { getStudentNavItems: () => [], getParentNavItems: () => [] },
     '@/components/dashboard/family/FamilyDashboardFrame': { FamilyDashboardFrame: wrapper, SectionCard: wrapper, ChildSelector: () => null },
-    '@/components/dashboard/family/HomeworkSubmissionFields': { HomeworkSubmissionFields: () => React.createElement('textarea', { name: 'submissionText', defaultValue: 'Answer' }) },
+    '@/components/dashboard/family/HomeworkSubmissionFields': submissionFields,
     '@/components/dashboard/HomeworkStatus': { HomeworkStatus: ({ status }) => React.createElement('span', null, status) },
     '@/components/dashboard/FormSubmitButton': { FormSubmitButton: ({ children }) => React.createElement('button', null, children) },
     '@/components/dashboard/ActionToast': { ActionToast: () => null },
