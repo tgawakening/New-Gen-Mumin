@@ -1,3 +1,5 @@
+import { LessonRemoveForm } from "@/components/dashboard/teacher/LessonRemoveForm";
+import { editedLessonSummary } from "@/lib/teacher/lesson-edit";
 import { HomeworkSubmittedFiles } from "@/components/dashboard/family/HomeworkSubmittedFiles";
 import { after } from "next/server";
 import { createHomeworkWithNotification, deliverHomeworkNotifications } from "@/lib/homework/notifications";
@@ -585,6 +587,10 @@ export function CourseBuilderWorkspace({
     }
 
     try {
+      const previousLesson = lessonLogId ? await db.lessonLog.findUnique({ where: { id: lessonLogId }, include: { schedule: { include: { teacher: { include: { user: true } } } } } }) : null;
+      if (lessonLogId && (!previousLesson || previousLesson.schedule.programId !== selectedProgramId || !(await canManageBuilderProgram({ teacherUserId, programId: previousLesson.schedule.programId, ownerTeacherUserId: previousLesson.schedule.teacher.userId })))) throw new Error("Lesson is not available for this teacher.");
+      const lessonDate = new Date(lessonDateRaw);
+      if (!Number.isFinite(+lessonDate) || lessonDate.toISOString().slice(0, 10) !== lessonDateRaw) throw new Error("Choose a valid lesson date.");
       const resolvedScheduleId = await resolveBuilderScheduleId({
         scheduleId,
         teacherUserId,
@@ -634,10 +640,10 @@ export function CourseBuilderWorkspace({
 
       const lessonPayload = {
         scheduleId: resolvedScheduleId,
-        teacherUserId,
-        lessonDate: new Date(lessonDateRaw),
+        teacherUserId: previousLesson?.teacherUserId ?? teacherUserId,
+        lessonDate,
         topic,
-        summary: buildLessonPayload({
+        summary: editedLessonSummary(previousLesson, {
           topic,
           summary,
           instructorName: dashboard.teacherName,
@@ -674,7 +680,7 @@ export function CourseBuilderWorkspace({
           throw new Error("Lesson is not available for this teacher.");
         }
         savedLesson = await db.lessonLog.update({
-          where: { id: lessonLogId },
+          where: { id: lessonLogId, updatedAt: previousLesson!.updatedAt },
           data: lessonPayload,
         });
       } else {
@@ -747,7 +753,7 @@ export function CourseBuilderWorkspace({
     "use server";
 
     const session = await getCurrentSession();
-    if (!session || session.user.role !== "TEACHER") redirect("/auth/login");
+    if (!session || session.user.role !== "TEACHER" || session.user.id !== teacherUserId) redirect("/auth/login");
     const id = String(formData.get("lessonLogId") || "");
     const existing = await db.lessonLog.findUnique({
       where: { id },
@@ -762,12 +768,18 @@ export function CourseBuilderWorkspace({
       }))
     ) {
       await db.lessonLog.delete({ where: { id } });
+    } else {
+      redirect(errorRedirect(successRedirectPath, "Lesson is not available for this teacher."));
     }
     revalidatePath("/teacher/course-builder");
     if (selectedProgrammeSlug) revalidatePath(`/teacher/course-builder/${selectedProgrammeSlug}`);
+    revalidatePath("/student");
+    revalidatePath("/parent");
+    revalidatePath("/parent/student-view");
+    revalidatePath("/teacher");
     revalidatePath("/student/courses");
     revalidatePath("/parent/courses");
-    redirect(`${successRedirectPath}?tab=plan&success=lesson_deleted`);
+    redirect(`${successRedirectPath}?tab=overview&success=lesson_deleted`);
   }
 
   async function attachRecordingToLessonAction(formData: FormData) {
@@ -1411,13 +1423,16 @@ export function CourseBuilderWorkspace({
               </TeacherSection>
 
               <TeacherSection eyebrow="Recent publishing" title="Latest lesson updates">
-                <TeacherInfoList
-                  items={parsedVisibleLessons.slice(0, 6).map(({ entry, parsed }) => {
-                    const label = parsed.weekLabel ? `${parsed.weekLabel} - ` : "";
-                    return `${entry.title} - ${label}${parsed.topic || entry.topic} - ${entry.lessonDate.toLocaleDateString("en-GB")}`;
+                <div className="space-y-3">
+                  {parsedVisibleLessons.slice(0, 6).map(({ entry, parsed }) => {
+                    const title = parsed.topic || entry.topic;
+                    return <article key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-[#fbf6ef] p-4">
+                      <div className="min-w-0 flex-1"><h3 className="break-words font-semibold text-[#22304a]">{title}</h3><p className="mt-1 text-sm text-[#5f6b7a]">{parsed.weekLabel ? `${parsed.weekLabel} · ` : ""}{entry.lessonDate.toLocaleDateString("en-GB")}</p></div>
+                      <div className="flex flex-wrap gap-2"><Link href={buildBuilderHref("plan", { weekLabel: parsed.weekLabel ?? undefined, topic: title, termId: parsed.termId ?? undefined, lessonId: entry.id, lessonComposer: true })} className="inline-flex min-h-11 items-center rounded-full border border-[#d8e3ed] bg-white px-4 py-2 text-sm font-semibold text-[#22304a]">Edit</Link><LessonRemoveForm id={entry.id} title={title} action={deleteLessonAction}/></div>
+                    </article>;
                   })}
-                  emptyLabel="Published lesson updates will appear here."
-                />
+                  {!parsedVisibleLessons.length && <p className="rounded-[18px] bg-[#fbf6ef] p-4 text-sm">Published lesson updates will appear here.</p>}
+                </div>
               </TeacherSection>
 
               <TeacherSection eyebrow="Tasks" title="Recent assignments">
@@ -1597,12 +1612,7 @@ export function CourseBuilderWorkspace({
                                             <Link href={buildBuilderHref("plan", { weekLabel, topic: lessonTopic, termId: term.id, lessonId: entry.id, lessonComposer: true })} title="Edit lesson" className="inline-flex items-center gap-1 rounded-full bg-[#fff7eb] px-3 py-1.5 text-xs font-semibold text-[#8a6326]">
                                               <Edit3 className="h-3.5 w-3.5" /> Edit
                                             </Link>
-                                            <form action={deleteLessonAction}>
-                                              <input type="hidden" name="lessonLogId" value={entry.id} />
-                                              <FormSubmitButton pendingLabel="Deleting..." className="inline-flex items-center gap-1 rounded-full bg-[#fff4f4] px-3 py-1.5 text-xs font-semibold text-[#b24646] transition disabled:opacity-60">
-                                                <Trash2 className="h-3.5 w-3.5" /> Delete
-                                              </FormSubmitButton>
-                                            </form>
+                                            <LessonRemoveForm id={entry.id} title={parsed.topic || entry.topic} action={deleteLessonAction}/>
                                           </div>
                                         </div>
                                         <LessonPackageControls lessonTopic={lessonTopic} weekLabel={weekLabel} termId={term.id} lessonLogId={entry.id} attachments={parsed.attachments} />
@@ -1663,10 +1673,7 @@ export function CourseBuilderWorkspace({
                                           <p className="font-semibold text-[#22304a]">{lessonTopicTitle}</p>
                                           <div className="flex flex-wrap gap-2">
                                             <Link href={buildBuilderHref("plan", { weekLabel: lessonParsed.weekLabel ?? parsed.weekLabel ?? term.title, topic: lessonTopicTitle, termId: term.id, lessonId: lessonEntry.id, lessonComposer: true })} className="rounded-full bg-[#fff7eb] px-3 py-1.5 text-xs font-semibold text-[#8a6326]">Edit lesson</Link>
-                                            <form action={deleteLessonAction}>
-                                              <input type="hidden" name="lessonLogId" value={lessonEntry.id} />
-                                              <FormSubmitButton pendingLabel="Deleting..." className="rounded-full bg-[#fff4f4] px-3 py-1.5 text-xs font-semibold text-[#b24646]">Delete</FormSubmitButton>
-                                            </form>
+                                            <LessonRemoveForm id={lessonEntry.id} title={lessonParsed.topic || lessonEntry.topic} action={deleteLessonAction}/>
                                           </div>
                                         </div>
                                         <LessonPackageControls lessonTopic={lessonTopicTitle} weekLabel={lessonParsed.weekLabel ?? parsed.weekLabel} termId={term.id} lessonLogId={lessonEntry.id} attachments={lessonParsed.attachments} />
@@ -1766,10 +1773,7 @@ export function CourseBuilderWorkspace({
                                         <p className="font-semibold text-[#22304a]">{lessonParsed.topic || lessonEntry.topic}</p>
                                         <div className="flex flex-wrap gap-2">
                                           <Link href={buildBuilderHref("plan", { termId: weekParsed.termId ?? "", weekLabel: weekParsed.weekLabel ?? "", topic: lessonParsed.topic || lessonEntry.topic, lessonId: lessonEntry.id, lessonComposer: true })} className="rounded-full bg-[#fff7eb] px-3 py-1.5 text-xs font-semibold text-[#8a6326]">Edit lesson</Link>
-                                          <form action={deleteLessonAction}>
-                                            <input type="hidden" name="lessonLogId" value={lessonEntry.id} />
-                                            <FormSubmitButton pendingLabel="Deleting..." className="rounded-full bg-[#fff4f4] px-3 py-1.5 text-xs font-semibold text-[#b24646]">Delete</FormSubmitButton>
-                                          </form>
+                                          <LessonRemoveForm id={lessonEntry.id} title={lessonParsed.topic || lessonEntry.topic} action={deleteLessonAction}/>
                                         </div>
                                         <LessonPackageControls lessonTopic={lessonParsed.topic || lessonEntry.topic} weekLabel={weekParsed.weekLabel} termId={weekParsed.termId ?? ""} lessonLogId={lessonEntry.id} attachments={lessonParsed.attachments} />
                                       </div>
@@ -1910,8 +1914,8 @@ export function CourseBuilderWorkspace({
                   <div className="rounded-[18px] border border-[#d9e7f2] bg-[#f5fbff] p-3 text-sm leading-6 text-[#4d5a6b]">
                     Add the lesson update, thumbnail, video, and supporting files. Everything uploads to the programme Drive folder and appears in the student course page.
                   </div>
-                  <input type="hidden" name="termId" value={prefillTermId ?? ""} />
-                  <input type="hidden" name="weekLabel" value={prefillWeekLabel ?? ""} />
+                  <input type="hidden" name="termId" value={editingLesson?.parsed.termId ?? prefillTermId ?? ""} />
+                  <input type="hidden" name="weekLabel" value={editingLesson?.parsed.weekLabel ?? prefillWeekLabel ?? ""} />
                   <input type="hidden" name="lessonLogId" value={editingLesson?.entry.id ?? ""} />
                   <input type="hidden" name="scheduleId" value={defaultLessonScheduleId} />
                   <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_180px]">
@@ -1962,9 +1966,10 @@ export function CourseBuilderWorkspace({
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-[#2a3f56]">
                       Extra resource links
-                      <input name="resourceLinks" defaultValue={editingLesson?.parsed.resourceLinks.join("\n") ?? ""} className="rounded-[18px] border border-[#d8e3ed] bg-white px-4 py-3 text-sm text-[#22304a]" placeholder="Optional Drive/PDF links" />
+                      <textarea name="resourceLinks" rows={2} defaultValue={editingLesson?.parsed.resourceLinks.join("\n") ?? ""} className="rounded-[18px] border border-[#d8e3ed] bg-white px-4 py-3 text-sm text-[#22304a]" placeholder="Optional Drive/PDF links, one per line" />
                     </label>
                   </div>
+                  {editingLesson && editingLesson.parsed.attachments.length > 0 && <div className="rounded-[18px] bg-[#fbf6ef] p-4 text-sm"><p className="font-semibold">Existing lesson files (kept when you update)</p><ul className="mt-2 space-y-2">{editingLesson.parsed.attachments.map(file => <li key={file.id}>{file.url ? <a href={file.url} target="_blank" rel="noopener noreferrer" className="break-all underline">{file.name}</a> : file.name}</li>)}</ul></div>}
                   <label className="grid gap-2 text-sm font-medium text-[#2a3f56]">
                     Lesson documents
                     <div className="rounded-[18px] border border-dashed border-[#b9c6d6] bg-[#fbfdff] px-4 py-5">
