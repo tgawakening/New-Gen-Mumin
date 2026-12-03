@@ -1,3 +1,4 @@
+import { TeacherQuizResultsOverview } from "@/components/quizzes/TeacherQuizResultsOverview";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -162,6 +163,7 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
         ]}
       />
 
+      <TeacherQuizResultsOverview teacherUserId={session.user.id} />
       <TeacherSection
         eyebrow="Assessment library"
         title="Quiz management"
