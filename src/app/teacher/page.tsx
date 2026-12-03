@@ -1,3 +1,4 @@
+import { TeacherQuizResultsOverview } from "@/components/quizzes/TeacherQuizResultsOverview";
 import { TeacherTeachingTools } from "@/components/dashboard/teacher/TeacherTeachingTools";
 import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
 import { Suspense } from "react";
@@ -41,6 +42,7 @@ export default async function TeacherDashboardPage() {
     >
       <FamilyJourneyLinks role="teacher" />
       {payslips.length > 0 && <PayrollOverview userId={session.user.id} slips={payslips} initiallyOpen={payslipInitiallyOpen(payslips[0].publishedAt,null)}/>}
+      <TeacherQuizResultsOverview teacherUserId={session.user.id} />
       <TeacherTeachingTools canAwardCertificates={canAwardWeeklyCertificates(session.user)} />
       <TeacherBadgeOverview canAwardCertificates={canAwardWeeklyCertificates(session.user)} />
       <TeacherHomeDashboard dashboard={dashboard} leaderboard={<Suspense fallback={<p className="text-sm text-slate-500">Loading community overview...</p>}><QabilaLeaderboardOverview audience="teacher" /></Suspense>} qabilas={qabilas.map(({ room }) => ({ id: room.id, title: room.title, members: room.memberships.map((member) => ({ id: member.student.id, name: member.student.displayName || "Learner", role: member.role, active: room.messages.some((message) => message.authorUserId === member.student.userId) })), recentActivity: room.messages.length }))} />
