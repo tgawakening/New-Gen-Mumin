@@ -1,3 +1,5 @@
+import { adminCancellation } from "./cancellation-policy";
+import { stopOrderProvider } from "./admin-cancellation";
 import { charityClassification } from "@/lib/payments/charity-policy";
 import { Prisma } from "@prisma/client";
 
@@ -62,51 +64,56 @@ export async function markOrderPaid(
     },
   });
 
-  await db.order.update({
-    where: { id: order.id },
-    data: {
-      status: "SUCCEEDED",
-      providerReference: details.providerReference ?? order.providerReference,
-      paidAt: order.paidAt ?? payment.paidAt ?? new Date(),
-      metadata: {
-        ...(typeof order.metadata === "object" && order.metadata ? order.metadata as object : {}),
-        subscriptionId: details.subscriptionId ?? null,
-      },
-    },
+  const cancelled = await db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM \`Order\` WHERE id = ${order.id} FOR UPDATE`;
+    const latest = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
+    const metadata = latest.metadata && typeof latest.metadata === "object" && !Array.isArray(latest.metadata) ? latest.metadata : {};
+    await tx.order.update({ where: { id: order.id }, data: {
+      status: "SUCCEEDED", providerReference: details.providerReference ?? latest.providerReference,
+      paidAt: latest.paidAt ?? payment.paidAt ?? new Date(),
+      metadata: { ...metadata, subscriptionId: details.subscriptionId ?? metadata.subscriptionId ?? null },
+    } });
+    return Boolean(adminCancellation(metadata));
   });
 
   if (order.registrationId) {
-    await db.registration.update({
-      where: { id: order.registrationId },
+    await db.registration.updateMany({
+      where: { id: order.registrationId, status: { not: "CANCELLED" } },
       data: {
         status: "PAID",
       },
     });
   }
 
+  if (cancelled && details.subscriptionId) await stopOrderProvider(order.id, details.gateway || payment.gateway, details.subscriptionId);
   if (details.subscriptionId && order.items[0]) {
     await db.subscription.upsert({
       where: { orderItemId: order.items[0].id },
       update: {
         gateway: details.gateway ?? payment.gateway,
-        status: "ACTIVE",
+        status: cancelled ? "CANCELLED" : "ACTIVE",
         providerSubscriptionId: details.subscriptionId,
         currentPeriodStart: new Date(),
       },
       create: {
         orderItemId: order.items[0].id,
         gateway: details.gateway ?? payment.gateway,
-        status: "ACTIVE",
+        status: cancelled ? "CANCELLED" : "ACTIVE",
         providerSubscriptionId: details.subscriptionId,
         currentPeriodStart: new Date(),
       },
     });
   }
 
+  const latestCancellation = await db.order.findUnique({ where: { id: order.id }, select: { metadata: true } });
+  if (adminCancellation(latestCancellation?.metadata) && details.subscriptionId) {
+    await stopOrderProvider(order.id, details.gateway || payment.gateway, details.subscriptionId);
+    await db.subscription.updateMany({ where: { providerSubscriptionId: details.subscriptionId }, data: { status: "CANCELLED", cancelAtPeriodEnd: false, cancelledAt: new Date() } });
+  }
   await activateOrderEnrollments(order.id);
   await applyAdminProgramSwitch(order.id);
 
-  if (order.registration && !alreadySucceeded) {
+  if (order.registration && !alreadySucceeded && !cancelled && !adminCancellation(latestCancellation?.metadata)) {
     await resendOrderCompletionEmails(order.id, details.gateway ?? payment.gateway);
   }
 }
@@ -479,6 +486,7 @@ export async function resendOrderCompletionEmails(
   }
 
   if (charityClassification(order.metadata)) throw new Error("This record is now a TGA charity commitment, not a course registration.");
+  if (adminCancellation(order.metadata) || order.registration.status === "CANCELLED") throw new Error("This enrolment is cancelled. An access-confirmation email cannot be resent.");
 
   const registration = order.registration;
   const payment = order.payments[0];

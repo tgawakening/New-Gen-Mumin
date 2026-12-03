@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 function load(file, mocks = {}) {
   const exports = {};
   const code = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(code, { exports, Date, URL, Intl, Set, Map, console, process, AbortSignal, require(name) { if (name in mocks) return mocks[name]; if (name === "server-only") return {}; if (name.startsWith("node:")) return require(name); throw new Error("Unexpected dependency: " + name); } });
+  vm.runInNewContext(code, { exports, Date, URL, Intl, Set, Map, console, process, AbortSignal, require(name) { if (name in mocks) return mocks[name]; if (name === "./cancellation-policy") return load("src/lib/payments/cancellation-policy.ts"); if (name === "server-only") return {}; if (name.startsWith("node:")) return require(name); throw new Error("Unexpected dependency: " + name); } });
   return exports;
 }
 const policy = load("src/lib/payments/billing-policy.ts");

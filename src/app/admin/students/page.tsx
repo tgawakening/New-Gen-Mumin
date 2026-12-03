@@ -1,3 +1,4 @@
+import Link from "next/link";
 export const dynamic = "force-dynamic";
 
 import { db } from "@/lib/db";
@@ -19,8 +20,10 @@ function extractNoteValue(notes: string | null | undefined, label: string) {
   return entry ? entry.split(":").slice(1).join(":").trim() : null;
 }
 
-export default async function AdminStudentsPage() {
+export default async function AdminStudentsPage({ searchParams }: { searchParams: Promise<{ cancelled?: string }> }) {
+  const cancelled = (await searchParams).cancelled === "1";
   const students = await db.studentProfile.findMany({
+    where: cancelled ? { enrollments: { some: { status: "CANCELLED" }, none: { status: { not: "CANCELLED" } } } } : { OR: [{ enrollments: { none: {} } }, { enrollments: { some: { status: { not: "CANCELLED" } } } }] },
     orderBy: { createdAt: "desc" },
     take: 30,
     include: {
@@ -61,6 +64,7 @@ export default async function AdminStudentsPage() {
           </p>
         </div>
 
+        <Link href={cancelled ? "/admin/students" : "/admin/students?cancelled=1"} className="inline-block py-3 underline">{cancelled ? "Active students" : "View cancelled students"}</Link>
         <div className="grid gap-4">
           {students.map((student) => {
             const city = extractNoteValue(student.registrationStudents[0]?.registration.notes, "City");
@@ -99,6 +103,7 @@ export default async function AdminStudentsPage() {
                 </div>
               ) : null}
 
+              <Link href={`/admin/subscriptions?student=${encodeURIComponent(student.id)}`} className="mt-4 inline-block min-h-11 rounded-full border border-red-200 px-4 py-3 text-sm font-semibold text-red-800">Subscriptions / cancel enrolment</Link>
               {student.enrollments.length > 0 ? (
                 <div className="mt-4 flex flex-wrap gap-2">
                   {Array.from(new Set(student.enrollments.map((enrollment) => displayProgramTitle(enrollment.program.title)))).map((programTitle) => (
