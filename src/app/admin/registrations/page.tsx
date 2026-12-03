@@ -137,8 +137,10 @@ function RegistrationDetailsPopup({ registration }: { registration: Registration
   );
 }
 
-export default async function AdminRegistrationsPage() {
+export default async function AdminRegistrationsPage({ searchParams }: { searchParams: Promise<{ cancelled?: string }> }) {
+  const showCancelled = (await searchParams).cancelled === "1";
   const registrations = await db.registration.findMany({
+    where: showCancelled ? { status: "CANCELLED" } : { status: { not: "CANCELLED" } },
     orderBy: { createdAt: "desc" },
     take: 24,
     include: {
@@ -156,6 +158,7 @@ export default async function AdminRegistrationsPage() {
           <p className="mt-3 max-w-3xl text-base leading-8 text-[#5f6b7a]">Incoming Gen-Mumins registrations, student counts, totals, and progress state.</p>
         </div>
 
+        <a href={showCancelled ? "/admin/registrations" : "/admin/registrations?cancelled=1"} className="inline-block py-3 underline">{showCancelled ? "Active registrations" : "View cancelled registrations"}</a>
         <div className="grid gap-4">
           {registrations.map((registration) => (
             <div key={registration.id} className="rounded-[1.6rem] border border-[#eadfce] bg-white p-5 shadow-sm">

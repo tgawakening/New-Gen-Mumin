@@ -1,3 +1,4 @@
+import { hasScheduleEnded } from "../src/lib/live-classes/schedule-lifecycle.ts";
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadDashboardScheduleRosters, isStudentInDashboardRoster } from '../src/lib/live-classes/dashboard-rosters.ts';
@@ -43,7 +44,7 @@ const ast = ts.createSourceFile('family.ts', familySource, ts.ScriptTarget.Lates
 const mapper = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'mapScheduleEntries');
 const exports = {};
 vm.runInNewContext(ts.transpileModule(mapper.getText(ast) + '\nexports.map = mapScheduleEntries;', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-  exports, isStudentInDashboardRoster,
+  exports, isStudentInDashboardRoster, hasScheduleEnded,
   isLiveClassVisibleToStudents: title => title !== 'Hidden',
   getLiveClassAudienceGroup: () => 'PK_UK',
   countryMatchesLiveClassAudience: countries => countries.includes('PK'),
@@ -79,9 +80,9 @@ test('ended class and parental schedules are excluded while future schedules rem
   assert.deepEqual(Array.from(result, row=>row.id).sort(),['current','ongoing','parent-current']);
 });
 
-test('verified live classes survive an old timetable end date for assigned learners only', () => {
+test('a stopped recurrence excludes a stale live marker for all learners', () => {
  const source=schedules({id:'live',title:'Seerah',endsOn:new Date(Date.now()-86400000),isLive:true,scheduleRosters:[{studentId:'current'}]});
- assert.equal(exports.map(source,{id:'current'},new Map([['live',['current']]])).length,1);
+ assert.equal(exports.map(source,{id:'current'},new Map([['live',['current']]])).length,0);
  assert.equal(exports.map(source,{id:'other'},new Map([['live',['current']]])).length,0);
 });
 

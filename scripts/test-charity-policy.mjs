@@ -44,7 +44,7 @@ test("charity orders cannot reactivate course access", async () => {
   const result = {};
   const code = ts.transpileModule(fs.readFileSync("src/lib/enrollment/access.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const db = { order: { findUnique: async () => ({ registrationId: "r", metadata }) }, $transaction: async () => { throw new Error("Unexpected course write"); } };
-  vm.runInNewContext(code, { exports: result, require(name) { if (name === "@prisma/client") return {}; if (name === "@/lib/db") return { db }; if (name === "@/lib/payments/charity-policy") return exports; throw new Error(name); } });
+  vm.runInNewContext(code, { exports: result, require(name) { if (name === "@prisma/client") return {}; if (name === "@/lib/payments/cancellation-policy") return { adminCancellation: () => null }; if (name === "@/lib/db") return { db }; if (name === "@/lib/payments/charity-policy") return exports; throw new Error(name); } });
   await result.activateOrderEnrollments("o"); await result.syncRegistrationAccess("r", "ACTIVE");
 });
 test("replayed checkout activation cannot rewrite charity commitment or send course emails", async () => {

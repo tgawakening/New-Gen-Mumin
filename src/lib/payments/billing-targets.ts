@@ -1,3 +1,4 @@
+import { adminCancellation } from "./cancellation-policy";
 import "server-only";
 import { db } from "@/lib/db";
 import { charityClassification } from "@/lib/payments/charity-policy";
@@ -17,7 +18,7 @@ export async function getBillingTargets(parentId?: string, orderId?: string) {
   const seen = new Set<string>();
   const targets = [];
   for (const item of items) {
-    if (charityClassification(item.order.metadata)) continue;
+    if (charityClassification(item.order.metadata) || (!orderId && adminCancellation(item.order.metadata))) continue;
     const student = item.registrationItem?.registrationStudent.studentProfile ?? item.enrollment?.student;
     if (!student) continue;
     const programs = item.offer?.programs.map(p => p.programId) ?? (item.enrollment ? [item.enrollment.programId] : []);

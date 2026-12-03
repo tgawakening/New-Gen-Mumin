@@ -1,3 +1,4 @@
+import { adminCancellation } from "@/lib/payments/cancellation-policy";
 import { charityClassification } from "@/lib/payments/charity-policy";
 import { Prisma } from "@prisma/client";
 
@@ -44,6 +45,8 @@ function chooseEnrollmentStatus(
   currentStatus: string | null | undefined,
   targetStatus: MutableEnrollmentStatus,
 ) {
+  // Cancellation must never be undone by paid-registration repair or replayed webhooks.
+  if (currentStatus === "CANCELLED") return "CANCELLED" as const;
   if (!currentStatus) {
     return targetStatus;
   }
@@ -225,6 +228,7 @@ export async function provisionRegistrationAccess(
     tx,
     registrationId,
   );
+  if (registration.status === "CANCELLED") return;
   const parentId = registration.parentProfileId as string;
 
   for (const item of registration.items) {
@@ -235,6 +239,7 @@ export async function provisionRegistrationAccess(
     }
 
     for (const offerProgram of item.offer.programs) {
+      await tx.$queryRaw`SELECT id FROM Enrollment WHERE studentId = ${studentProfileId} AND programId = ${offerProgram.programId} FOR UPDATE`;
       const existingEnrollment = await tx.enrollment.findUnique({
         where: {
           studentId_programId: {
@@ -299,7 +304,7 @@ export async function syncRegistrationAccess(
   targetStatus: MutableEnrollmentStatus,
 ) {
   const order = await db.order.findUnique({ where: { registrationId }, select: { metadata: true } });
-  if (charityClassification(order?.metadata)) return;
+  if (charityClassification(order?.metadata) || adminCancellation(order?.metadata)) return;
   await db.$transaction(async (tx) => {
     await provisionRegistrationAccess(tx, registrationId, targetStatus);
   }, {
