@@ -1,7 +1,7 @@
-export function adminCancellation(
-  metadata: unknown,
-): {
+export function adminCancellation(metadata: unknown): {
   state: string;
+  mode?: "CANCEL" | "FEE_FREE";
+  enrollmentIds?: string[];
   requestedAt: string;
   completedAt?: string;
   actor: string;

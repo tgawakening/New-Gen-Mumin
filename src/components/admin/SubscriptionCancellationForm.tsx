@@ -5,10 +5,12 @@ export function SubscriptionCancellationForm({
   reason = "",
   retry = false,
   action,
+  feeFree = false,
 }: {
   fingerprint: string;
   reason?: string;
   retry?: boolean;
+  feeFree?: boolean;
   action: (form: FormData) => void | Promise<void>;
 }) {
   return (
@@ -27,15 +29,24 @@ export function SubscriptionCancellationForm({
       <label className="flex items-start gap-3">
         <input type="checkbox" name="confirmed" required className="mt-1" />
         <span>
-          I confirm cancellation for every child and programme listed on this
-          order, including any shared family subscription.
+          {feeFree
+            ? "I confirm stopping future billing and granting fee-free active enrolment for every child and programme listed on this order."
+            : "I confirm cancellation for every child and programme listed on this order, including any shared family subscription."}
         </span>
       </label>
       <FormSubmitButton
-        pendingLabel="Stopping billing and enrolment…"
+        pendingLabel={
+          feeFree
+            ? "Stopping billing and granting fee-free access…"
+            : "Stopping billing and enrolment…"
+        }
         className="min-h-12 rounded-full bg-red-800 px-5 py-3 font-semibold text-white disabled:opacity-60"
       >
-        {retry ? "Retry provider cancellation" : "Confirm cancellation"}
+        {retry
+          ? "Retry provider cancellation"
+          : feeFree
+            ? "Stop billing & keep enrolment active"
+            : "Confirm cancellation"}
       </FormSubmitButton>
     </form>
   );

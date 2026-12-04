@@ -122,17 +122,29 @@ export default async function SubscriptionsPage({
             </ul>
             <p>
               {marker?.state === "COMPLETE"
-                ? "Cancelled — future billing stopped"
+                ? marker.mode === "FEE_FREE"
+                  ? "Future fee: 0 — fee-free grant recorded"
+                  : "Cancelled — future billing stopped"
                 : marker
-                  ? "Access cancelled — provider verification pending"
+                  ? marker.mode === "FEE_FREE"
+                    ? "Fee-free requested — billing verification pending"
+                    : "Access cancelled — provider verification pending"
                   : "Review required"}
             </p>
+            <Link
+              href={`/admin/orders/${order.id}/cancel?intent=fee-free`}
+              className="mr-3 inline-block min-h-11 rounded-full border border-green-200 px-4 py-3 font-semibold text-green-800"
+            >
+              Make fee-free / keep active
+            </Link>
             <Link
               className="inline-block min-h-11 rounded-full border border-red-200 px-4 py-3 font-semibold text-red-800"
               href={`/admin/orders/${order.id}/cancel`}
             >
               {marker?.state === "COMPLETE"
-                ? "View cancellation"
+                ? marker.mode === "FEE_FREE"
+                  ? "Stop course access"
+                  : "View cancellation"
                 : marker
                   ? "Retry / review cancellation"
                   : "Review and cancel"}

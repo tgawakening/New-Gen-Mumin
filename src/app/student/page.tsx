@@ -1,3 +1,4 @@
+import { FeeFreeAccessNotice } from "@/components/dashboard/family/FeeFreeAccessNotice";
 import { weeklyRecognitionFilter } from "@/lib/community/recognition-week";
 import Image from "next/image";
 import Link from "next/link";
@@ -149,6 +150,7 @@ export default async function StudentDashboardPage() {
       navItems={getStudentNavItems()}
       pendingReason={dashboard.pendingReason}
     >
+      <FeeFreeAccessNotice studentId={child.id} />
       <FamilyJourneyLinks role="student" />
       {latestChildAward ? <ChildCertificateSpotlight award={latestChildAward} childName={dashboard.studentName} childId={child.id} gender={latestChildAward.student.registrationStudents[0]?.gender} /> : null}
       {activeLiveQuizzes.length ? (

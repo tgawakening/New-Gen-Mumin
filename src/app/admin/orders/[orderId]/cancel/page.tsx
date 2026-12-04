@@ -14,7 +14,7 @@ export default async function CancelOrderPage({
   searchParams,
 }: {
   params: Promise<{ orderId: string }>;
-  searchParams: Promise<{ error?: string; done?: string }>;
+  searchParams: Promise<{ error?: string; done?: string; intent?: string }>;
 }) {
   const user = await getCurrentSession();
   if (
@@ -25,6 +25,8 @@ export default async function CancelOrderPage({
     redirect("/admin");
   const { orderId } = await params;
   const query = await searchParams;
+  const feeFree = query.intent === "fee-free";
+  const mode = feeFree ? "FEE_FREE" : "CANCEL";
   const preview = await cancellationPreview(orderId);
   const marker = adminCancellation(preview.order.metadata);
   async function cancel(form: FormData) {
@@ -45,6 +47,7 @@ export default async function CancelOrderPage({
         String(form.get("fingerprint") || ""),
         current.user.id,
         String(form.get("reason") || ""),
+        mode,
       );
     } catch (cause) {
       error =
@@ -69,7 +72,7 @@ export default async function CancelOrderPage({
       revalidatePath(path, "layout");
     revalidatePath(`/admin/orders/${orderId}/cancel`);
     redirect(
-      `/admin/orders/${orderId}/cancel?${error ? "error=" + encodeURIComponent(error) : "done=1"}`,
+      `/admin/orders/${orderId}/cancel?${feeFree ? "intent=fee-free&" : ""}${error ? "error=" + encodeURIComponent(error) : "done=1"}`,
     );
   }
   return (
@@ -78,7 +81,9 @@ export default async function CancelOrderPage({
         Back to subscriptions
       </Link>
       <h1 className="text-2xl font-semibold">
-        Cancel subscription and programme enrolment
+        {feeFree
+          ? "Make fee-free and keep enrolment active"
+          : "Cancel subscription and programme enrolment"}
       </h1>
       <section className="space-y-4 rounded-3xl bg-white p-5">
         <h2 className="text-xl font-semibold">{preview.order.orderNumber}</h2>
@@ -92,11 +97,25 @@ export default async function CancelOrderPage({
         </p>
         <p>Payment provider: {preview.order.gateway}</p>
         <p className="rounded-xl bg-amber-50 p-3 text-sm">
-          A family checkout can share one subscription. Cancelling this order
-          stops billing for{" "}
-          <strong>all children and programmes listed below</strong>. It removes
-          their active programme access immediately. Paid receipts, assessments
-          and history are retained. No refund or additional charge is issued.
+          {feeFree ? (
+            <>
+              Future fee: <strong>{preview.order.currency} 0</strong> after the
+              billing provider confirms the stop. All children and programmes
+              listed below will have active fee-free enrolment. A shared family
+              subscription cannot be changed for only one child through this
+              action. Outstanding unpaid payment requests on this order will be
+              cancelled.
+            </>
+          ) : (
+            <>
+              A family checkout can share one subscription. Cancelling this
+              order stops billing for{" "}
+              <strong>all children and programmes listed below</strong> and
+              removes their active programme access immediately.
+            </>
+          )}{" "}
+          Paid receipts and historical amounts are retained. No refund or
+          additional charge is issued.
         </p>
         <Link
           href={`/admin/subscriptions?parent=${preview.order.parentId}`}
@@ -128,24 +147,31 @@ export default async function CancelOrderPage({
             {query.error}
           </p>
         )}
-        {marker?.state === "COMPLETE" ? (
+        {marker?.state === "COMPLETE" &&
+        (marker.mode || "CANCEL") === mode &&
+        (!feeFree ||
+          preview.enrollments.every(
+            (row) => row.status === "ACTIVE" && row.scholarshipPercent === 100,
+          )) ? (
           <p role="status" className="rounded-xl bg-green-50 p-3 font-semibold">
-            Cancellation complete. Future billing for this order is stopped and
-            its programme access is cancelled.
+            {feeFree
+              ? `Fee-free access confirmed. Future fee: ${preview.order.currency} 0. Enrolment is active; recurring billing is stopped.`
+              : "Cancellation complete. Future billing for this order is stopped and its programme access is cancelled."}
           </p>
         ) : (
           <>
-            {marker && (
+            {marker?.state === "REQUESTED" && (
               <p role="status" className="rounded-xl bg-amber-50 p-3">
-                Programme access is cancelled. Provider billing cancellation
-                still needs verification. Retry below; do not assume future
-                deductions have stopped yet.
+                {feeFree
+                  ? "Fee-free access is not confirmed yet. Existing access is preserved while the billing stop is verified. Do not assume deductions have stopped."
+                  : "Programme access is cancelled. Provider billing cancellation still needs verification. Retry below; do not assume deductions have stopped."}
               </p>
             )}
             <SubscriptionCancellationForm
               fingerprint={preview.fingerprint}
               reason={marker?.reason}
-              retry={!!marker}
+              retry={marker?.state === "REQUESTED"}
+              feeFree={feeFree}
               action={cancel}
             />
           </>

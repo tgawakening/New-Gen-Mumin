@@ -18,12 +18,13 @@ export async function getBillingTargets(parentId?: string, orderId?: string) {
   const seen = new Set<string>();
   const targets = [];
   for (const item of items) {
-    if (charityClassification(item.order.metadata) || (!orderId && adminCancellation(item.order.metadata))) continue;
+    if (charityClassification(item.order.metadata)) continue;
     const student = item.registrationItem?.registrationStudent.studentProfile ?? item.enrollment?.student;
     if (!student) continue;
     const programs = item.offer?.programs.map(p => p.programId) ?? (item.enrollment ? [item.enrollment.programId] : []);
     if (!orderId && (!programs.length || !programs.every(p => student.enrollments.some(e => e.programId === p && ["ACTIVE", "CONFIRMED", "COMPLETED"].includes(e.status))))) continue;
     const keys = programs.length ? programs.map(p => student.id + ":" + p) : [student.id + ":" + item.description];
+    if (!orderId && adminCancellation(item.order.metadata)) { keys.forEach(key => seen.add(key)); continue; }
     if (!orderId && keys.some(key => seen.has(key))) continue;
     keys.forEach(key => seen.add(key));
     const orderItems = item.order.items;

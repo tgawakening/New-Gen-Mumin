@@ -1,3 +1,4 @@
+import { FeeFreeAccessNotice } from "@/components/dashboard/family/FeeFreeAccessNotice";
 import { Suspense } from "react";
 import { weeklyRecognitionFilter } from "@/lib/community/recognition-week";
 import Link from "next/link";
@@ -156,6 +157,7 @@ export default async function ParentDashboardPage({ searchParams }: PageProps) {
           Some awards could not be loaded. You can still use your dashboard and class links. Please refresh to try again.
         </div>
       ) : null}
+      {selectedChild && <FeeFreeAccessNotice studentId={selectedChild.id} />}
       {selectedChild ? <FamilyJourneyLinks role="parent" childId={selectedChild.id} /> : null}
       {selectedChild ? (
         <SectionCard
