@@ -160,6 +160,7 @@ export async function cancelAdminOrder(
   fingerprint: string,
   actor: string,
   reason: string,
+  mode: "CANCEL" | "FEE_FREE" = "CANCEL",
 ) {
   if (!(await canAccessAdminFinance(actor)))
     throw new Error("Finance administrator access required.");
@@ -171,7 +172,60 @@ export async function cancelAdminOrder(
     throw new Error(
       "This family/order changed. Refresh and review the affected children again.",
     );
-  if (adminCancellation(order.metadata)?.state === "COMPLETE") return;
+  const previous = adminCancellation(order.metadata);
+  if (
+    previous?.state === "COMPLETE" &&
+    (previous.mode || "CANCEL") === mode &&
+    (mode !== "FEE_FREE" ||
+      enrollments.every(
+        (row) => row.status === "ACTIVE" && row.scholarshipPercent === 100,
+      ))
+  )
+    return;
+  if (mode === "FEE_FREE") {
+    if (!enrollments.length)
+      throw new Error(
+        "No mapped enrolments are available for a fee-free grant.",
+      );
+    const related = await db.orderItem.findMany({
+      where: {
+        orderId: { not: order.id },
+        order: {
+          parentId: order.parentId,
+          status: "SUCCEEDED",
+          gateway: { in: ["STRIPE", "PAYPAL"] },
+        },
+        OR: [
+          { enrollmentId: { in: enrollments.map((row) => row.id) } },
+          {
+            registrationItem: {
+              registrationStudent: {
+                studentProfileId: {
+                  in: enrollments.map((row) => row.studentId),
+                },
+              },
+              offer: {
+                programs: {
+                  some: {
+                    programId: { in: enrollments.map((row) => row.programId) },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+      include: { order: true },
+    });
+    if (
+      related.some(
+        (item) => adminCancellation(item.order.metadata)?.state !== "COMPLETE",
+      )
+    )
+      throw new Error(
+        "Another automatic-payment order may bill these programmes. Review its subscription first; no fee-free grant was applied.",
+      );
+  }
   // Fail closed when an automatic merchant may still be billing but its mapping is absent.
   let noRecurringBillingVerified = false;
   if (
@@ -214,9 +268,12 @@ export async function cancelAdminOrder(
       "No verified subscription mapping is stored. Reconcile the provider subscription before cancelling this order.",
     );
   const requestedAt =
-    adminCancellation(order.metadata)?.requestedAt || new Date().toISOString();
+    previous && (previous.mode || "CANCEL") === mode
+      ? previous.requestedAt
+      : new Date().toISOString();
   const marker = {
     state: "REQUESTED",
+    mode,
     requestedAt,
     actor,
     reason: reason.trim(),
@@ -225,25 +282,41 @@ export async function cancelAdminOrder(
     const changed = await tx.order.updateMany({
       where: { id: order.id, updatedAt: order.updatedAt },
       data: {
-        metadata: { ...json(order.metadata), adminCancellation: marker },
+        metadata: {
+          ...json(order.metadata),
+          adminCancellation: marker,
+          ...(previous && (previous.mode || "CANCEL") !== mode
+            ? {
+                adminBillingHistory: [
+                  ...(Array.isArray(json(order.metadata).adminBillingHistory)
+                    ? (json(order.metadata)
+                        .adminBillingHistory as Prisma.InputJsonValue[])
+                    : []),
+                  JSON.parse(JSON.stringify(previous)) as Prisma.InputJsonValue,
+                ],
+              }
+            : {}),
+        },
       },
     });
     if (!changed.count)
       throw new Error("Order changed. Reload before cancellation.");
     // Local access stops even if the provider is temporarily unavailable. The UI
     // continues to show billing pending until the provider confirms the stop.
-    await tx.enrollment.updateMany({
-      where: {
-        id: { in: enrollments.map((row) => row.id) },
-        parentId: order.parentId,
-      },
-      data: { status: "CANCELLED" },
-    });
-    if (order.registrationId)
-      await tx.registration.update({
-        where: { id: order.registrationId },
+    if (mode === "CANCEL") {
+      await tx.enrollment.updateMany({
+        where: {
+          id: { in: enrollments.map((row) => row.id) },
+          parentId: order.parentId,
+        },
         data: { status: "CANCELLED" },
       });
+      if (order.registrationId)
+        await tx.registration.update({
+          where: { id: order.registrationId },
+          data: { status: "CANCELLED" },
+        });
+    }
     const records = await tx.monthlyPaymentRecord.findMany({
       where: {
         OR: [
@@ -258,7 +331,7 @@ export async function cancelAdminOrder(
       where: { id: { in: records.map((row) => row.id) } },
       data: {
         status: "CANCELLED",
-        adminNote: `Admin cancellation by ${actor}: ${reason.trim()}`,
+        adminNote: `Admin ${mode === "FEE_FREE" ? "fee waiver" : "cancellation"} by ${actor}: ${reason.trim()}`,
       },
     });
     await tx.billingEmailJob.updateMany({
@@ -269,16 +342,18 @@ export async function cancelAdminOrder(
       },
       data: { status: "CANCELLED", lockToken: null, lockedUntil: null },
     });
-    for (const row of enrollments) {
-      await tx.teacherStudentRoster.deleteMany({
-        where: { studentId: row.studentId, programId: row.programId },
-      });
-      await tx.classScheduleRoster.deleteMany({
-        where: {
-          studentId: row.studentId,
-          schedule: { programId: row.programId },
-        },
-      });
+    if (mode === "CANCEL") {
+      for (const row of enrollments) {
+        await tx.teacherStudentRoster.deleteMany({
+          where: { studentId: row.studentId, programId: row.programId },
+        });
+        await tx.classScheduleRoster.deleteMany({
+          where: {
+            studentId: row.studentId,
+            schedule: { programId: row.programId },
+          },
+        });
+      }
     }
   });
   for (const id of providerIds)
@@ -305,10 +380,25 @@ export async function cancelAdminOrder(
             state: "COMPLETE",
             completedAt: new Date().toISOString(),
             providerIds,
+            enrollmentIds: enrollments.map((row) => row.id),
           },
         },
       },
     });
+    if (mode === "FEE_FREE") {
+      await tx.enrollment.updateMany({
+        where: {
+          id: { in: enrollments.map((row) => row.id) },
+          parentId: order.parentId,
+        },
+        data: { status: "ACTIVE", scholarshipPercent: 100 },
+      });
+      if (order.registrationId)
+        await tx.registration.update({
+          where: { id: order.registrationId },
+          data: { status: "CONVERTED" },
+        });
+    }
     const recipients = [
       ...new Set([
         order.parent.userId,
@@ -318,11 +408,18 @@ export async function cancelAdminOrder(
     await tx.notification.createMany({
       data: recipients.map((userId) => ({
         userId,
-        title: "Programme enrolment cancelled",
+        title:
+          mode === "FEE_FREE"
+            ? "Fee-free programme access confirmed"
+            : "Programme enrolment cancelled",
         body:
-          "The programme enrolments on order " +
-          order.orderNumber +
-          " have been cancelled. Future billing for this order is stopped. Contact TGA if you need help.",
+          mode === "FEE_FREE"
+            ? "TGA has approved fee-free access to the programmes on order " +
+              order.orderNumber +
+              ". Your enrolment is active and future billing for this order is stopped."
+            : "The programme enrolments on order " +
+              order.orderNumber +
+              " have been cancelled. Future billing for this order is stopped. Contact TGA if you need help.",
         href: userId === order.parent.userId ? "/parent" : "/student",
       })),
     });

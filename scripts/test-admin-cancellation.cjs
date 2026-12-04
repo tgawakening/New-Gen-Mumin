@@ -88,6 +88,7 @@ function fixture({
     failProvider,
   };
   const db = {
+    orderItem: { findMany: async () => state.otherBilling || [] },
     order: {
       findUnique: async () => order,
       findUniqueOrThrow: async () => order,
@@ -354,4 +355,184 @@ test("late successful checkout keeps cancellation metadata, does not mark regist
   assert.equal(registrationQuery.status.not, "CANCELLED");
   assert.ok(stops > 0);
   assert.equal(emails, 0);
+});
+test("fee-free stops billing but preserves enrolments, rosters and paid history", async () => {
+  const f = fixture();
+  const p = await f.api.cancellationPreview("order");
+  await f.api.cancelAdminOrder(
+    "order",
+    p.fingerprint,
+    "admin",
+    "Approved fee waiver",
+    "FEE_FREE",
+  );
+  assert.equal(f.state.remote, "canceled");
+  assert.equal(f.state.subscription.status, "CANCELLED");
+  assert.ok(
+    f.state.enrollments.every(
+      (row) => row.status === "ACTIVE" && row.scholarshipPercent === 100,
+    ),
+  );
+  assert.equal(f.state.rosters, 2);
+  assert.equal(f.state.order.status, "SUCCEEDED");
+  assert.equal(f.state.registration.status, "CONVERTED");
+  const grant = policy.adminCancellation(f.state.order.metadata);
+  assert.equal(grant.mode, "FEE_FREE");
+  assert.equal(grant.state, "COMPLETE");
+  assert.equal(grant.enrollmentIds.length, 2);
+  const next = await f.api.cancellationPreview("order");
+  await f.api.cancelAdminOrder(
+    "order",
+    next.fingerprint,
+    "admin",
+    "Approved fee waiver",
+    "FEE_FREE",
+  );
+  assert.equal(f.state.providerCalls, 1);
+});
+test("failed fee-free provider verification keeps existing access and never claims a completed waiver", async () => {
+  const f = fixture({ failProvider: true });
+  const p = await f.api.cancellationPreview("order");
+  await assert.rejects(
+    f.api.cancelAdminOrder(
+      "order",
+      p.fingerprint,
+      "admin",
+      "Approved waiver",
+      "FEE_FREE",
+    ),
+    /outage/,
+  );
+  assert.ok(
+    f.state.enrollments.every(
+      (row) => row.status === "ACTIVE" && !row.scholarshipPercent,
+    ),
+  );
+  assert.equal(f.state.rosters, 2);
+  assert.equal(
+    policy.adminCancellation(f.state.order.metadata).state,
+    "REQUESTED",
+  );
+});
+test("a fee-free grant can explicitly reactivate previously cancelled access without restarting billing", async () => {
+  const f = fixture({ gateway: "BANK_TRANSFER" });
+  await f.run();
+  const p = await f.api.cancellationPreview("order");
+  await f.api.cancelAdminOrder(
+    "order",
+    p.fingerprint,
+    "admin",
+    "Approved fee-free reinstatement",
+    "FEE_FREE",
+  );
+  assert.ok(f.state.enrollments.every((row) => row.status === "ACTIVE"));
+  assert.equal(f.state.order.status, "SUCCEEDED");
+  assert.equal(
+    policy.adminCancellation(f.state.order.metadata).mode,
+    "FEE_FREE",
+  );
+});
+test("fee-free refuses an unverified second billing order before altering access or billing", async () => {
+  const f = fixture();
+  f.state.otherBilling = [{ order: { metadata: {} } }];
+  const p = await f.api.cancellationPreview("order");
+  await assert.rejects(
+    f.api.cancelAdminOrder(
+      "order",
+      p.fingerprint,
+      "admin",
+      "Waiver",
+      "FEE_FREE",
+    ),
+    /Another automatic-payment order/,
+  );
+  assert.equal(f.state.providerCalls, 0);
+  assert.ok(!policy.adminCancellation(f.state.order.metadata));
+  assert.ok(f.state.enrollments.every((row) => !row.scholarshipPercent));
+});
+test("fee-free suppresses older duplicate manual billing while historical payment allocation remains intact", async () => {
+  const student = {
+    id: "student",
+    user: { firstName: "Synthetic", lastName: "Learner" },
+    enrollments: [{ programId: "program", status: "ACTIVE" }],
+  };
+  const items = ["waived", "older"].map((id) => ({
+    id,
+    description: "Programme",
+    totalAmount: 100,
+    enrollment: { student, programId: "program" },
+    offer: { programs: [{ programId: "program" }], title: "Programme" },
+    order: {
+      id,
+      totalAmount: 100,
+      gateway: "BANK_TRANSFER",
+      items: [{ id, totalAmount: 100 }],
+      metadata:
+        id === "waived"
+          ? {
+              adminCancellation: {
+                state: "COMPLETE",
+                mode: "FEE_FREE",
+                requestedAt: "test",
+                actor: "admin",
+                reason: "Waiver",
+              },
+            }
+          : {},
+    },
+  }));
+  const api = load("src/lib/payments/billing-targets.ts", {
+    "server-only": {},
+    "./cancellation-policy": policy,
+    "@/lib/db": {
+      db: {
+        orderItem: {
+          findMany: async ({ where }) =>
+            where.orderId
+              ? items.filter((item) => item.order.id === where.orderId)
+              : items,
+        },
+      },
+    },
+    "@/lib/payments/charity-policy": { charityClassification: () => null },
+    "@/lib/payments/billing-policy": { allocateAmount: (amount) => [amount] },
+  });
+  assert.equal((await api.getBillingTargets()).length, 0);
+  assert.equal(
+    (await api.getBillingTargets(undefined, "waived"))[0].amount,
+    100,
+  );
+});
+test("stopped billing blocks a fresh checkout before registration writes or provider calls", async () => {
+  for (const mode of ["CANCEL", "FEE_FREE"])
+    for (const state of ["REQUESTED", "COMPLETE"]) {
+      let reads = 0;
+      const tx = {
+        $queryRaw: async () => [
+          { metadata: { adminCancellation: { state, mode } } },
+        ],
+        registration: {
+          findUnique: async () => {
+            reads++;
+            return null;
+          },
+        },
+      };
+      const svc = load("src/lib/registration/payment-service.ts", {
+        "node:crypto": require("node:crypto"),
+        "@/lib/payments/cancellation-policy": policy,
+        "@/lib/db": { db: { $transaction: async (fn) => fn(tx) } },
+        "@/lib/enrollment/access": {},
+        "@/lib/payments/config": {},
+        "@/lib/payments/fulfillment": {},
+        "@/lib/payments/paypal": {},
+        "@/lib/payments/stripe": {},
+        "@/lib/registration/catalog": {},
+      });
+      await assert.rejects(
+        svc.createCheckoutDraft("registration", {}),
+        /Billing.*stopped/,
+      );
+      assert.equal(reads, 0);
+    }
 });

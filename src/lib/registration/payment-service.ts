@@ -1,3 +1,4 @@
+import { adminCancellation } from "@/lib/payments/cancellation-policy";
 import { randomUUID } from "node:crypto";
 
 import { db } from "@/lib/db";
@@ -18,6 +19,8 @@ export async function createCheckoutDraft(
   payload: RegistrationCheckoutPayload & { skipProviderCheckout?: boolean; allowManualOutsidePakistan?: boolean },
 ) {
   const checkout = await db.$transaction(async (tx) => {
+    const billingLocks = await tx.$queryRaw<Array<{ metadata: unknown }>>`SELECT metadata FROM \`Order\` WHERE registrationId = ${registrationId} FOR UPDATE`;
+    if (billingLocks.some(row => adminCancellation(row.metadata))) throw new Error("Billing for this registration is stopped. Contact TGA before starting another checkout.");
     const registration = await tx.registration.findUnique({
       where: { id: registrationId },
       include: {
@@ -293,6 +296,8 @@ export async function createCheckoutDraft(
     console.error("Unable to pre-provision registration access before payment.", error);
   }
 
+  const currentBilling = await db.order.findUnique({ where: { id: checkout.orderId }, select: { metadata: true } });
+  if (adminCancellation(currentBilling?.metadata)) throw new Error("Billing for this registration is stopped. No new checkout has been opened.");
   let checkoutUrl: string | null = null;
   let providerReference: string | null = null;
   const nextStep =
