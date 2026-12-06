@@ -1,3 +1,5 @@
+import * as recognitionDates from "../src/lib/community/recognition-date.ts";
+import * as recipientSelection from "../src/lib/community/weekly-certificate-recipients.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -19,6 +21,11 @@ function load(path, dependencies) {
   return exports;
 }
 const icon = () => null;
+const permissionSource = fs.readFileSync('src/lib/teacher/recognition-permissions.ts','utf8');
+const teacherEmails = JSON.parse(permissionSource.match(/new Set\((\[[^;]+\])\)/)[1]);
+const teacherEmail = teacherEmails[0];
+const communicationsEmail = permissionSource.match(/const \w+_CERTIFICATE_EMAIL = "([^"]+)"/)[1];
+const { WeeklyCertificateRecipients } = load('src/components/dashboard/teacher/WeeklyCertificateRecipients.tsx', {});
 const { TeacherRewardWorkspaceTabs } = load("src/components/dashboard/teacher/TeacherRewardWorkspaceTabs.tsx", {
   "next/link": { default: ({ children, ...props }) => React.createElement("a", props, children) },
   "lucide-react": { Award: icon, HeartHandshake: icon, Sparkles: icon },
@@ -53,13 +60,16 @@ test("unassigned teachers see an explanation instead of an unusable form", () =>
   assert.doesNotMatch(html, /<form/);
 });
 
-async function workspace(params = {}, email = "mehranraziq@gmail.com", role = "TEACHER", status = "ACTIVE") {
+async function workspace(params = {}, email = teacherEmail, role = "TEACHER", status = "ACTIVE") {
   const AwardForm = () => null;
   let writes = 0; const inputs = []; let dashboardReads = 0;
   const actor = { id: "teacher", role, email, status };
-  let certificateStudents = [...students.map(student => ({ ...student, gender: "Girl" })), { id: "amna", name: "Amna Ali", gender: "Girl" }];
+  let certificateStudents = [...students.map(student => ({ ...student, gender: "Girl" })), { id: "extra", name: "Learner Extra", gender: "Girl" }];
   const definition = [{ key: "MUMIN_OF_WEEK", title: "Mumin of the Week" }, ...badges];
   const { default: Page } = load("src/app/teacher/recognition/page.tsx", {
+    "@/components/dashboard/teacher/WeeklyCertificateRecipients": { WeeklyCertificateRecipients },
+    "@/lib/community/weekly-certificate-recipients": recipientSelection,
+    "@/lib/community/recognition-date": recognitionDates,
     "@/components/dashboard/teacher/CertificatePublication": { CertificatePublicField: icon, CertificatePublicationControl: icon, HideWeeklyCertificates: icon },
     "@/lib/community/certificate-publication": { setCertificatePublication: async () => {} },
     "@/app/teacher/certificate-actions": { refreshCertificatePortals: async () => {} },
@@ -117,7 +127,7 @@ test("weekly badge cannot be forged through the ordinary badge form", async () =
 });
 test("cross-Qabila awards reject missing beneficiaries before writing", async () => {
   const page = await workspace();
-  await assert.rejects(page.form.props.action(payload({ badgeKey: "HOUSE_BUILDER" })), /different/);
+  await assert.rejects(page.form.props.action(payload({ badgeKey: "HOUSE_BUILDER" })), /error=/);
   assert.equal(page.writes(), 0);
 });
 test("ordinary teachers keep badge and point tabs without weekly certificate tabs", () => {
@@ -138,7 +148,7 @@ test("forged weekly certificate submissions are blocked server-side", async () =
 test('joint form rejects duplicate and non-roster second children', async () => {
   for (const secondStudentId of ['one', 'outsider']) {
     const page = await workspace({ tab: 'certificate' });
-    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', secondStudentId })), /different/);
+    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', secondStudentId })), /error=/);
     assert.equal(page.writes(), 0);
   }
 });
@@ -156,33 +166,33 @@ test('joint selection saves one award, both names and a stable pair identity in 
   assert.equal(submissions[0].certificateKind, 'girl');
 });
 
-for (const email of ['mehranraziq@gmail.com', 'umm.abdissamee@gmail.com']) {
-  test(`weekly certificates include and accept Amna outside the class roster for ${email}`, async () => {
+for (const email of teacherEmails) {
+  test(`weekly certificates include and accept Extra learner outside the class roster for ${email}`, async () => {
     const page = await workspace({ tab: 'certificate' }, email);
     const html = renderToStaticMarkup(page.form);
-    assert.match(html, /value="amna">Amna Ali/);
-    assert.match(html, /name="secondStudentId"/);
-    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: 'amna', secondStudentId: 'one' })), /certificate=code/);
+    assert.match(html, /value="extra">Learner Extra/);
+    assert.match(html, /name="recipientStudentId"/);
+    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: 'extra', secondStudentId: 'one' })), /certificate=code/);
     assert.equal(page.writes(), 1);
-    assert.equal(page.inputs[0].recipientName, 'Amna Ali & Learner One');
+    assert.equal(page.inputs[0].recipientName, 'Learner Extra & Learner One');
     assert.equal(page.inputs[0].certificateKind, 'girl');
   });
 }
-test('ordinary badges continue to reject Amna when she is outside the class roster', async () => {
+test('ordinary badges continue to reject Extra learner when she is outside the class roster', async () => {
   const page = await workspace();
-  await assert.rejects(page.form.props.action(payload({ studentId: 'amna' })), /error=/);
+  await assert.rejects(page.form.props.action(payload({ studentId: 'extra' })), /error=/);
   assert.equal(page.writes(), 0);
 });
 
-test('Maliha can create a shared child certificate from Communications without a teaching roster', async () => {
-  const page = await workspace({}, 'emancheman413@gmail.com', 'COMMUNICATIONS');
+test('Communications staff can create a shared child certificate from Communications without a teaching roster', async () => {
+  const page = await workspace({}, communicationsEmail, 'COMMUNICATIONS');
   assert.equal(page.form.type, 'form'); assert.equal(page.dashboardReads(), 0);
-  await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: 'amna', secondStudentId: 'one' })), /communications\/recognition\?awarded/);
+  await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: 'extra', secondStudentId: 'one' })), /communications\/recognition\?awarded/);
   assert.equal(page.writes(), 1); assert.equal(page.dashboardReads(), 0);
   assert.equal(page.inputs[0].awardedByUserId, 'teacher');
 });
-test('Maliha cannot use the certificate action for ordinary badges or after suspension', async () => {
-  const page = await workspace({}, 'emancheman413@gmail.com', 'COMMUNICATIONS');
+test('Communications staff cannot use the certificate action for ordinary badges or after suspension', async () => {
+  const page = await workspace({}, communicationsEmail, 'COMMUNICATIONS');
   await assert.rejects(page.form.props.action(payload({})), /communications\/recognition/);
   page.actor.status = 'SUSPENDED';
   await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK' })), /auth\/login/);
@@ -193,7 +203,23 @@ test('stale certificate forms reject a first or second child who is no longer ap
   for (const second of [false,true]) {
     const page = await workspace({ tab: 'certificate' });
     page.setCertificateStudents([{ id: 'one', name: 'Learner One' }]);
-    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: second ? 'one' : 'amna', secondStudentId: second ? 'amna' : '' })), /error=/);
+    await assert.rejects(page.form.props.action(payload({ awardKind: 'certificate', badgeKey: 'MUMIN_OF_WEEK', featuredWeek: '2026-10-19', studentId: second ? 'one' : 'extra', secondStudentId: second ? 'extra' : '' })), /error=/);
     assert.equal(page.writes(), 0);
   }
+});
+
+test('multi-child form accepts edited names without legacy single-child fields and rejects stale extras', async()=>{
+ const page=await workspace({tab:'certificate'});
+ const data=payload({awardKind:'certificate',badgeKey:'MUMIN_OF_WEEK',featuredWeek:'2026-10-19'});
+ data.delete('studentId');
+ for (const [id,name] of [['two','Second Edited'],['one','First Edited'],['extra','Third Edited']]) {data.append('recipientStudentId',id);data.append('recipientDisplayName',name);}
+ await assert.rejects(page.form.props.action(data),/certificate=code/);
+ assert.equal(page.writes(),1);
+ assert.deepEqual(Array.from(page.inputs[0].additionalStudentIds),['two']);
+ assert.equal(page.inputs[0].recipientName,'Third Edited & First Edited & Second Edited');
+ assert.match(page.inputs[0].sourceId,/:group:/);
+ const stale=await workspace({tab:'certificate'});
+ stale.setCertificateStudents(students);
+ await assert.rejects(stale.form.props.action(data),/eligible/);
+ assert.equal(stale.writes(),0);
 });

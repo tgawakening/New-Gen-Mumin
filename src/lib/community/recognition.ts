@@ -53,7 +53,7 @@ async function alertRosterTeachers(input: Parameters<typeof notifyRosterTeachers
 }
 
 export async function awardRecognition(input: {
-  studentId: string; badgeKey: string; evidence: string; awardedByUserId?: string; recipientName?: string; secondStudentId?: string; certificateKind?: "boy" | "girl";
+  studentId: string; badgeKey: string; evidence: string; awardedByUserId?: string; recipientName?: string; secondStudentId?: string; additionalStudentIds?: string[]; certificateKind?: "boy" | "girl";
   sourceType: string; sourceId: string; pointsBonus?: number; featuredWeek?: string; beneficiaryStudentId?: string;
 }) {
   const definition = CHARACTER_BADGES.find((badge) => badge.key === input.badgeKey);
@@ -65,11 +65,12 @@ export async function awardRecognition(input: {
   const recipientName = input.recipientName?.trim().replace(/\s+/g, " ").slice(0, input.secondStudentId ? 170 : 80) || undefined;
   let award;
   if (definition.key === "MUMIN_OF_WEEK") {
-    if (input.secondStudentId === input.studentId) throw new Error("Choose two different children.");
+    const ids = [input.studentId, ...(input.secondStudentId ? [input.secondStudentId] : []), ...(input.additionalStudentIds ?? [])];
+    if (ids.length > 20 || new Set(ids).size !== ids.length || ((input.additionalStudentIds?.length ?? 0) > 0 && !input.secondStudentId)) throw new Error("Choose up to 20 different children.");
     input = { ...input, pointsBonus: 150 };
     const weeklyTitle = `${input.certificateKind === "girl" ? "Mumina" : "Mumin"}${input.secondStudentId ? "s" : ""} of the Week`;
     const membership = await ensureStudentHouseMembership(input.studentId);
-    const saved = await saveWeeklyRecognition({ studentId: input.studentId, badgeKey: definition.key, title: weeklyTitle, category: definition.category, description: definition.description, evidence: input.evidence, recipientName, secondStudentId: input.secondStudentId, certificateKind: input.certificateKind, awardedByUserId: input.awardedByUserId, sourceType: input.sourceType, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false }, membership.houseId);
+    const saved = await saveWeeklyRecognition({ studentId: input.studentId, badgeKey: definition.key, title: weeklyTitle, category: definition.category, description: definition.description, evidence: input.evidence, recipientName, secondStudentId: input.secondStudentId, certificateKind: input.certificateKind, awardedByUserId: input.awardedByUserId, sourceType: input.sourceType, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false }, membership.houseId, input.additionalStudentIds);
     return saved.award;
   } else {
     const membership = await ensureStudentHouseMembership(input.studentId);
@@ -143,7 +144,7 @@ export async function getRecognitionDashboard(studentId: string) {
   const collectiveStudentIds = qabilaMembers.length ? qabilaMembers.map((item) => item.studentId) : [studentId];
   const [student, awards, studentPoints, housePoints, activity, pointRows] = await Promise.all([
     db.studentProfile.findUnique({ where: { id: studentId }, include: { user: true, registrationStudents: { orderBy: { createdAt: "desc" }, select: { firstName: true, lastName: true, displayName: true, gender: true } } } }),
-    db.recognitionAward.findMany({ where: { OR: [{ studentId }, { secondStudentId: studentId }], isPublic: true, revokedAt: null }, orderBy: { awardedAt: "desc" } }),
+    db.recognitionAward.findMany({ where: { OR: [{ studentId }, { secondStudentId: studentId }, { additionalRecipients: { some: { studentId: studentId } } }], isPublic: true, revokedAt: null }, orderBy: { awardedAt: "desc" } }),
     db.housePointLedger.aggregate({ where: { studentId }, _sum: { points: true } }),
     db.housePointLedger.aggregate({ where: { studentId: { in: collectiveStudentIds } }, _sum: { points: true } }),
     getRecentHousePointEvents(membership.houseId, 8, membership.qabilaGroup),

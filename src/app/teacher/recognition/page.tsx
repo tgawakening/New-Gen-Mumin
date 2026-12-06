@@ -1,3 +1,5 @@
+import { WeeklyCertificateRecipients } from "@/components/dashboard/teacher/WeeklyCertificateRecipients";
+import { certificateRecipients, certificateGroupSuffix } from "@/lib/community/weekly-certificate-recipients";
 import { newestRecognitionFirst } from "@/lib/community/recognition-date";
 import { CommunicationsCertificateFrame } from "@/components/dashboard/communications/CommunicationsCertificateFrame";
 import { getWeeklyCertificateStudents } from "@/lib/teacher/weekly-certificate-students";
@@ -55,7 +57,7 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
     where: { ...(certificateTab ? { badgeKey: WEEKLY_BADGE_KEY } : { awardedByUserId: session.user.id, sourceType: "TEACHER_NOMINATION", isPublic: true }), revokedAt: null },
     orderBy: { awardedAt: "desc" },
     ...(certificateTab ? {} : { take: 20 }),
-    include: { student: { include: { user: true } }, secondStudent: { include: { user: true } } },
+    include: { student: { include: { user: true } }, secondStudent: { include: { user: true } }, additionalRecipients: { include: { student: { include: { user: true } } } } },
   });
 
   async function nominate(formData: FormData) {
@@ -85,15 +87,20 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
     const eligibleStudents = weekly ? certificateStudents : (currentDashboard?.rosters ?? []).flatMap(roster => roster.students);
     const eligible = new Set(eligibleStudents.map(student => student.id));
 
-    if (!eligible.has(studentId) || (beneficiaryStudentId && !eligible.has(beneficiaryStudentId)) || !permittedBadges.has(badgeKey) || evidence.length < 12) {
+    if ((!weekly && !eligible.has(studentId)) || (beneficiaryStudentId && !eligible.has(beneficiaryStudentId)) || !permittedBadges.has(badgeKey) || evidence.length < 12) {
       redirect(errorBase + encodeURIComponent("Choose an eligible student and badge, and write a specific reason of at least 12 characters."));
     }
 
-    if (secondStudentId && (secondStudentId === studentId || !eligible.has(secondStudentId))) {
-      redirect(errorBase + encodeURIComponent("Choose a different eligible child as the second recipient."));
+    let recipients = [studentId];
+    let printedName = recipientName;
+    if (weekly) {
+      const submittedIds = formData.getAll("recipientStudentId").map(String);
+      try {
+        const selection = certificateRecipients(submittedIds.length ? submittedIds : [studentId, ...(secondStudentId ? [secondStudentId] : [])], formData.getAll("recipientDisplayName").map(String), certificateStudents);
+        recipients = selection.recipients.map(recipient => recipient.id);
+        printedName = selection.displayName;
+      } catch (error) { redirect(errorBase + encodeURIComponent(error instanceof Error ? error.message : "Choose eligible certificate recipients.")); }
     }
-    // Canonical order makes submitting the same pair in reverse a safe retry.
-    const recipients = secondStudentId ? [studentId, secondStudentId].sort() : [studentId];
 
     if (["HOUSE_BUILDER", "ALLIANCE_CHAMPION"].includes(badgeKey)) {
       if (!beneficiaryStudentId || beneficiaryStudentId === studentId) redirect(errorBase + encodeURIComponent("Choose a different learner who benefited from this action."));
@@ -110,13 +117,14 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
     const award = await awardRecognition({
       studentId: weekly ? recipients[0] : studentId,
       secondStudentId: weekly ? recipients[1] : undefined,
+      additionalStudentIds: weekly ? recipients.slice(2) : undefined,
       certificateKind: weekly ? certificateKind ?? inferredKind : undefined,
       badgeKey,
       evidence,
-      recipientName: recipientName || (secondStudentId ? recipients.map(id => eligibleStudents.find(student => student.id === id)!.name).join(" & ").slice(0, 170) : undefined),
+      recipientName: printedName,
       awardedByUserId: current.user.id,
       sourceType: weekly ? "WEEKLY_NOMINATION" : "TEACHER_NOMINATION",
-      sourceId: weekly ? `${current.user.id}:${badgeKey}:${selectedWeek}${secondStudentId ? `:pair:${recipients.join(":")}` : ""}` : `${current.user.id}:${badgeKey}:${pointDayKey()}`,
+      sourceId: weekly ? `${current.user.id}:${badgeKey}:${selectedWeek}${certificateGroupSuffix(recipients)}` : `${current.user.id}:${badgeKey}:${pointDayKey()}`,
       pointsBonus: BONUS[badgeKey] ?? 10,
       featuredWeek: weekly ? selectedWeek : undefined,
       beneficiaryStudentId: weekly ? undefined : beneficiaryStudentId,
@@ -142,7 +150,7 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
     if (!award) redirect(recognitionPath + "?error=Award%20not%20found%20or%20you%20do%20not%20have%20permission%20to%20remove%20it.");
     await db.$transaction(async (tx) => {
       await tx.notification.deleteMany({ where: { href: `/certificates/${award.certificateCode}` } });
-      await tx.housePointLedger.deleteMany({ where: { sourceId: award.id, studentId: { in: [award.studentId, ...(award.secondStudentId ? [award.secondStudentId] : []), ...(award.beneficiaryStudentId ? [award.beneficiaryStudentId] : [])] } } });
+      await tx.housePointLedger.deleteMany({ where: { sourceId: award.id } });
       await tx.recognitionAward.delete({ where: { id: award.id } });
     });
     revalidatePath(recognitionPath); revalidatePath("/student"); revalidatePath("/student/rewards"); revalidatePath("/parent"); revalidatePath("/parent/rewards"); revalidatePath(`/certificates/${award.certificateCode}`);
@@ -162,25 +170,15 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
       {certificateTab ? <TeacherSection eyebrow="Weekly recognition" title="Award Mumin of the Week">
         <div className="mb-5 grid gap-3 rounded-[24px] border border-[#f0cd89] bg-gradient-to-r from-[#fff8e8] to-[#fffdf8] p-5 sm:grid-cols-[auto_1fr]">
           <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#172b49] text-[#f7bd59]"><Award className="h-7 w-7" /></span>
-          <div><p className="font-black text-[#22304a]">Celebrate character—not points alone.</p><p className="mt-1 text-sm leading-6 text-[#617184]">Choose one learner or two siblings you directly observed during the selected week and write the exact reason. Save privately first, or tick Make certificate public now when you are ready to notify the family.</p></div>
+          <div><p className="font-black text-[#22304a]">Celebrate character—not points alone.</p><p className="mt-1 text-sm leading-6 text-[#617184]">Choose one or several learners you directly observed during the selected week and write the exact reason. Save privately first, or tick Make certificate public now when you are ready to notify the family.</p></div>
         </div>
         <form action={nominate} className="grid gap-4 lg:grid-cols-2">
           <input type="hidden" name="awardKind" value="certificate" /><RecognitionWeekSelector currentWeek={currentRecognitionWeek()} currentMonth={pointDayKey().slice(0,7)} />
-          <label className="grid gap-2 text-sm font-bold text-[#22304a]">Certificate recipient
-            <select name="studentId" required className="rounded-2xl border border-[#d8e3ed] bg-white px-4 py-3 font-normal"><option value="">Choose student</option>{students.map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select>
-          </label>
-          <label className="grid gap-2 text-sm font-bold text-[#22304a]">Second child (optional)
-            <select name="secondStudentId" className="rounded-2xl border border-[#d8e3ed] bg-white px-4 py-3 font-normal"><option value="">One child only</option>{students.map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select>
-            <span className="text-xs font-normal text-[#7a8797]">Choose a different child to put both names on one certificate. Both families can open it. The 150-point bonus is shared equally.</span>
-          </label>
+          <WeeklyCertificateRecipients students={students.map(student => ({ id: student.id, name: student.name }))} />
           <label className="grid gap-2 text-sm font-bold text-[#22304a]">Certificate title and artwork
             <select name="certificateKind" className="rounded-2xl border border-[#d8e3ed] bg-white px-4 py-3 font-normal"><option value="">Use student&apos;s gender</option><option value="girl">Mumina / Muminas of the Week — girls</option><option value="boy">Mumin / Mumins of the Week — boys</option></select>
           </label>
           <input type="hidden" name="badgeKey" value={WEEKLY_BADGE_KEY} />
-          <label className="grid gap-2 text-sm font-bold text-[#22304a] lg:col-span-2">Name(s) shown on certificate
-            <input name="recipientName" maxLength={170} placeholder="Optional — e.g. Aisha & Fatima Ahmed" className="rounded-2xl border border-[#d8e3ed] bg-white px-4 py-3 font-normal" />
-            <span className="text-xs font-normal text-[#7a8797]">Leave blank to use the selected children&apos;s names together. This changes only the certificate name, not the student profile.</span>
-          </label>
           <label className="grid gap-2 text-sm font-bold text-[#22304a] lg:col-span-2">Short reason printed on the certificate
             <textarea name="evidence" required minLength={12} maxLength={240} rows={4} placeholder="Example: For consistently helping classmates and showing excellent adab throughout this week's sessions." className="rounded-2xl border border-[#d8e3ed] bg-white px-4 py-3 font-normal" />
             <span className="text-xs font-normal text-[#7a8797]">Keep it clear and concise (maximum 240 characters). This exact reason appears on the learner&apos;s dashboard and certificate.</span>
@@ -200,7 +198,7 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
         <p className="mb-4 text-sm leading-6 text-[#617184]">You can remove an award you created while testing. Its certificate will be hidden and its awarded House points will be safely reversed.</p>
         <div className="grid gap-3">
           {(certificateTab ? [...recentAwards].sort(newestRecognitionFirst) : recentAwards).map((award) => {
-            const learnerName = award.recipientName || [award.student, award.secondStudent].filter(Boolean).map(student => student!.displayName || `${student!.user.firstName} ${student!.user.lastName ?? ""}`.trim()).join(" & ");
+            const learnerName = award.recipientName || [award.student, award.secondStudent, ...award.additionalRecipients.map(recipient => recipient.student)].filter(Boolean).map(student => student!.displayName || `${student!.user.firstName} ${student!.user.lastName ?? ""}`.trim()).join(" & ");
             return <article key={award.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#dce4ed] bg-[#f8fafc] p-4"><div><p className="font-black text-[#22304a]">{award.title} · {learnerName}</p><p className="mt-1 text-sm text-[#617184]">{award.featuredWeek ? <span className="block font-semibold">Week: {recognitionWeekLabel(award.featuredWeek)}</span> : null}{award.evidence}</p><p className="mt-1 text-xs text-[#8793a3]">{award.featuredWeek ? "Uploaded " : ""}{award.awardedAt.toLocaleDateString("en-GB")} · {award.pointsBonus} {certificateTab && !award.isPublic ? "points when published" : "points"}</p></div><div className="flex flex-wrap items-center gap-2">{certificateTab ? <CertificatePublicationControl id={award.id} isPublic={award.isPublic} /> : null}<a href={certificateTab ? `/certificates/${award.certificateCode}` : `/badges/${award.certificateCode}`} className="rounded-full border border-[#c8d5e3] bg-white px-4 py-2 text-xs font-bold text-[#24466e]">{certificateTab ? "Open certificate" : "View badge"}</a><details className="relative"><summary className="cursor-pointer list-none rounded-full border border-[#efb3b3] bg-white px-4 py-2 text-xs font-bold text-[#b24646]">Remove</summary><form action={removeAward} className="absolute right-0 z-20 mt-2 w-64 rounded-2xl border border-[#efb3b3] bg-white p-4 shadow-xl"><input type="hidden" name="awardId" value={award.id}/><p className="text-xs leading-5 text-[#617184]">Remove this certificate and reverse its awarded points?</p><button className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#b24646] px-4 py-2 text-xs font-bold text-white"><Trash2 className="h-3.5 w-3.5"/>Yes, remove award</button></form></details></div></article>;
           })}
           {!recentAwards.length ? <p className="rounded-2xl bg-[#f8fafc] p-5 text-sm text-[#617184]">You have not assigned any certificates or badges yet.</p> : null}

@@ -7,12 +7,15 @@ const sharesModule = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/mum-certificate-points.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:sharesModule});
 
 const permission = {};
+const permissionSource = fs.readFileSync('src/lib/teacher/recognition-permissions.ts', 'utf8');
+const teacherEmail = permissionSource.match(/new Set\(\["([^"]+)"/)[1];
+const communicationsEmail = permissionSource.match(/const \w+_CERTIFICATE_EMAIL = "([^"]+)"/)[1];
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/lib/teacher/recognition-permissions.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: permission });
 
 function fixture({ parent = false, allowed = true, published = false, delegate = false } = {}) {
   const award = { id: 'award', badgeKey: parent ? 'MUM_OF_WEEK' : 'MUMIN_OF_WEEK', ...(parent ? { parentId: 'mum' } : { studentId: 'child' }), title: 'Weekly certificate', evidence: 'Kindness in class', description: 'Recognition', certificateCode: 'code', isPublic: published, revokedAt: null, awardedAt: new Date() };
   const ledger = new Map(published ? [['award', { points: 150 }]] : []), notices = [], emails = [], locks = [];
-  const user = { id: 'teacher', role: delegate ? 'COMMUNICATIONS' : 'TEACHER', status: 'ACTIVE', email: allowed ? (delegate ? 'emancheman413@gmail.com' : 'mehranraziq@gmail.com') : 'other@example.com' };
+  const user = { id: 'teacher', role: delegate ? 'COMMUNICATIONS' : 'TEACHER', status: 'ACTIVE', email: allowed ? (delegate ? communicationsEmail : teacherEmail) : 'other@example.com' };
   const awardModel = { findUnique: async () => award, update: async ({ data }) => Object.assign(award, data), findMany: async () => award.isPublic ? [{ id: award.id }] : [] };
   const student = { id: 'child', userId: 'learner', displayName: 'Learner', user: { email: 'child@example.com', firstName: 'Learner' }, houseMembership: { houseId: 'house', qabilaGroup: 'Qabila Banu Asad' }, parents: [{ parent: { userId: 'mother', user: { email: 'mum@example.com', firstName: 'Mum' } } }] };
   const links = [{ studentId: 'child', student }];
@@ -117,7 +120,9 @@ test('joint weekly certificate gives 75 points to each child and notifies a shar
   assert.equal(f.ledger.get('award:sibling').houseId, 'other-house');
   assert.deepEqual(f.notices.map(n => n.userId).sort(), ['learner', 'mother', 'sibling-user']);
   assert.equal(f.emails.length, 3);
-  assert.ok(f.emails.every(email => email.pointsBonus === 75 && email.rewardsPath === '/certificates/code'));
+  assert.ok(f.emails.every(email => email.rewardsPath === '/certificates/code'));
+  assert.equal(f.emails.find(email => email.toEmail === 'mum@example.com').pointsBonus, 150);
+  assert.ok(f.emails.filter(email => email.toEmail !== 'mum@example.com').every(email => email.pointsBonus === 75));
   await f.setCertificatePublication(f.input);
   assert.equal(f.ledger.size, 2); assert.equal(f.emails.length, 3);
   await f.setCertificatePublication({ ...f.input, isPublic: false });
@@ -131,7 +136,7 @@ test('joint publication requires both children and both Qabilas', async () => {
   assert.equal(f.ledger.size, 0); assert.equal(f.notices.length, 0);
 });
 
-for (const parent of [false, true]) test(`Maliha can publish/hide ${parent ? 'Mum' : 'child'} certificates; suspension immediately blocks publication`, async () => {
+for (const parent of [false, true]) test(`Communications staff can publish/hide ${parent ? 'Mum' : 'child'} certificates; suspension immediately blocks publication`, async () => {
   const f = fixture({ parent, delegate: true });
   await f.setCertificatePublication(f.input);
   assert.equal(f.award.isPublic, true); assert.equal(f.ledger.get('award').points, 150);
@@ -149,4 +154,37 @@ test('Mum certificate publication credits an eligible enrolled child even withou
   assert.equal(f.ledger.get('award').points, 150);
   assert.equal(f.ledger.get('award').studentId, 'child');
   assert.equal(f.notices[0].userId, 'mother');
+});
+
+for (const count of [3, 4, 7, 20]) test(`group of ${count} children shares exactly 150 integer points and all families receive access notifications`, async () => {
+ const f = fixture();
+ f.award.secondStudentId = 'child-1';
+ f.award.additionalRecipients = [];
+ for (let i = 1; i < count; i++) {
+  const id = `child-${i}`;
+  f.links.push({studentId:id, student:{...f.student, id, userId:`learner-${i}`, user:{email:`child-${i}@example.com`,firstName:`Learner ${i}`}}});
+  if (i > 1) f.award.additionalRecipients.push({studentId:id});
+ }
+ await f.setCertificatePublication(f.input);
+ assert.equal(f.ledger.size,count);
+ assert.equal([...f.ledger.values()].reduce((sum,row)=>sum+row.points,0),150);
+ assert.ok([...f.ledger.values()].every(row=>Number.isInteger(row.points)));
+ assert.equal(f.notices.length,count+1);
+ assert.equal(f.emails.filter(email=>email.toEmail==='mum@example.com').length,1);
+ assert.equal(f.emails.find(email=>email.toEmail==='mum@example.com').pointsBonus,150);
+ for (let i=1;i<count;i++) assert.ok(f.notices.some(notice=>notice.userId===`learner-${i}`));
+ await f.setCertificatePublication(f.input);
+ assert.equal(f.emails.length,count+1);
+ assert.equal([...f.ledger.values()].reduce((sum,row)=>sum+row.points,0),150);
+ await f.setCertificatePublication({...f.input,isPublic:false});
+ assert.equal(f.ledger.size,0);
+ assert.equal(f.notices.length,0);
+});
+test('missing or unassigned additional children prevent publication', async()=>{
+ const f=fixture(); f.award.secondStudentId='child-1'; f.award.additionalRecipients=[{studentId:'child-2'}];
+ f.links.push({studentId:'child-1',student:{...f.student,id:'child-1'}});
+ await assert.rejects(f.setCertificatePublication(f.input),/Assign.*Qabila/);
+ f.links.push({studentId:'child-2',student:{...f.student,id:'child-2',houseMembership:null}});
+ await assert.rejects(f.setCertificatePublication(f.input),/Assign.*Qabila/);
+ assert.equal(f.ledger.size,0); assert.equal(f.emails.length,0);
 });

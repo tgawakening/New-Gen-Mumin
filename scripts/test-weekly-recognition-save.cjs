@@ -5,13 +5,15 @@ const Module = require("node:module");
 const path = require("node:path");
 const ts = require("typescript");
 function fixture(initial = null, rejectLedger = false) {
-  let state = { award: initial, ledger: [] };
+  let state = { award: initial, ledger: [], recipients: initial?.additionalRecipients ?? [] };
   const db = { $transaction: async fn => {
     const draft = structuredClone(state);
     const result = await fn({ recognitionAward: {
-      findUnique: async () => draft.award,
+      findUnique: async () => draft.award ? {...draft.award,additionalRecipients:draft.recipients} : null,
       upsert: async ({ create, update }) => draft.award ? Object.assign(draft.award, update) : (draft.award = { id: "award-1", isPublic: true, revokedAt: null, awardedAt: new Date(), ...create }),
-    }, housePointLedger: { createMany: async ({ data }) => {
+    }, recognitionAwardRecipient: { createMany: async ({data}) => {
+      for (const row of data) if (!draft.recipients.some(recipient=>recipient.studentId===row.studentId)) draft.recipients.push(row);
+    } }, housePointLedger: { createMany: async ({ data }) => {
       if (rejectLedger) throw Error("database failure");
       for (const row of data) if (!draft.ledger.some(x => x.sourceId === row.sourceId && x.studentId === row.studentId)) draft.ledger.push(row);
     } } });
@@ -49,7 +51,7 @@ test("private certificates save without any Qabila credit", async () => { const 
 
 test("joint certificate retries preserve both recipients and do not add a single-child 150 point credit", async () => {
   const f = fixture();
-  const joint = { ...data, secondStudentId: "child-2", recipientName: "Aisha & Fatima", certificateKind: "girl" };
+  const joint = { ...data, secondStudentId: "child-2", recipientName: "Child One & Child Two", certificateKind: "girl" };
   await f.save(joint, "house-1");
   await f.save(joint, "house-1");
   assert.equal(f.state().award.secondStudentId, "child-2");
@@ -60,11 +62,23 @@ test("joint certificate retries preserve both recipients and do not add a single
 
 test("resaving an existing shared certificate corrects its weekly title without duplicating the award", async () => {
   const f = fixture();
-  const joint = { ...data, secondStudentId: "child-2", recipientName: "Aisha & Fatima", isPublic: false };
+  const joint = { ...data, secondStudentId: "child-2", recipientName: "Child One & Child Two", isPublic: false };
   await f.save(joint, "house-1");
   const id = f.state().award.id;
   await f.save({ ...joint, title: "Muminas of the Week", certificateKind: "girl" }, "house-1");
   assert.equal(f.state().award.title, "Muminas of the Week");
   assert.equal(f.state().award.id, id);
   assert.equal(f.state().ledger.length, 0);
+});
+
+test("group recipient rows save atomically and retries cannot change the group", async()=>{
+ const f=fixture(); const group={...data,secondStudentId:'child-2',isPublic:false};
+ await f.save(group,'house-1',['child-3','child-4']);
+ await f.save(group,'house-1',['child-4','child-3']);
+ assert.equal(f.state().recipients.length,2);
+ assert.equal(f.state().ledger.length,0);
+ await assert.rejects(f.save(group,'house-1',['child-3']),/different recipients/);
+ assert.equal(f.state().recipients.length,2);
+ await assert.rejects(f.save(group,'house-1',['child-3','child-3']),/distinct/);
+ await assert.rejects(f.save(group,'house-1',['child-1']),/distinct/);
 });
