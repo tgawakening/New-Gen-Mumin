@@ -1,3 +1,4 @@
+import { newestRecognitionFirst } from "@/lib/community/recognition-date";
 import { saveWeeklyRecognition } from "@/lib/community/weekly-recognition-save";
 import "server-only";
 
@@ -171,5 +172,5 @@ export async function getRecognitionDashboard(studentId: string) {
     const key: keyof typeof pointBreakdown = row.sourceType.includes("ATTENDANCE") ? "attendance" : row.sourceType.includes("SUNNAH") ? "sunnah" : row.sourceType.includes("HOMEWORK") ? "homework" : row.sourceType.includes("RECOGNITION") || row.sourceType.includes("CROSS_HOUSE") ? "recognition" : row.sourceType.includes("QUIZ") ? "quizzes" : "other";
     pointBreakdown[key] += row.points;
   }
-  return { student, resolvedGender, membership, awards, total, collective, level, nextLevel, nextUnlock, unlocks, pointBreakdown, pointsHistory: pointRows, activity, badgeDefinitions: CHARACTER_BADGES, recognitionLevels: RECOGNITION_LEVELS };
+  return { student, resolvedGender, membership, awards: [...awards].sort(newestRecognitionFirst), total, collective, level, nextLevel, nextUnlock, unlocks, pointBreakdown, pointsHistory: pointRows, activity, badgeDefinitions: CHARACTER_BADGES, recognitionLevels: RECOGNITION_LEVELS };
 }

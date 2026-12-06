@@ -19,7 +19,11 @@ function fixture() {
   const sql = new DatabaseSync(":memory:");
   sql.function("CONCAT", (...values) => values.join(""));
   sql.function("JSON_UNQUOTE", value => value);
+  sql.function("DAYOFWEEK", value => { const d = new Date(`${value}T00:00:00Z`); return Number.isNaN(d.getTime()) ? null : d.getUTCDay() + 1; });
+  sql.function("CONVERT_TZ", (value, _from, _to) => { const d = new Date(value.replace(" ", "T") + "+05:00"); return Number.isNaN(d.getTime()) ? null : d.toISOString(); });
   sql.exec(`CREATE TABLE HousePointLedger(id TEXT, studentId TEXT, points INTEGER, reason TEXT, sourceType TEXT, sourceId TEXT, awardedAt TEXT);
+    CREATE TABLE RecognitionAward(id TEXT, featuredWeek TEXT);
+    CREATE TABLE ParentRecognitionAward(id TEXT, featuredWeek TEXT);
     CREATE TABLE MissionAttempt(id TEXT, studentId TEXT, submissionDay TEXT, submittedAt TEXT);
     CREATE TABLE MissionAnswer(id TEXT, attemptId TEXT, createdAt TEXT);
     CREATE TABLE QuizLiveSession(id TEXT, quizId TEXT, status TEXT, endedAt TEXT);
@@ -35,7 +39,7 @@ function fixture() {
   const at = "2026-10-28T10:00:00.000Z";
   const insertResponse = sql.prepare("INSERT INTO QuizLiveResponse VALUES(?,?,?,?,?,?,?)");
   for (const [id, student, correct, points] of [["r1", "a", 1, 5], ["r2", "a", 0, 0], ["r3", "a", 1, 10], ["r4", "b", 0, 0]]) insertResponse.run(id, "session", student, correct, points, JSON.stringify({ value: "answer", questionCount: 3 }), at);
-  const ledger = sql.prepare("INSERT INTO HousePointLedger VALUES(?,?,?,?,?,?,?)");
+  const ledger = sql.prepare("INSERT INTO HousePointLedger(id,studentId,points,reason,sourceType,sourceId,awardedAt) VALUES(?,?,?,?,?,?,?)");
   const add = (id, points, source, sourceId = id, student = "a", date = at) => ledger.run(id, student, points, "Recorded activity", source, sourceId, date);
   add("l1", 5, "QUIZ_LIVE_ANSWER", "r1"); add("l3", 10, "QUIZ_LIVE_ANSWER", "r3");
   add("prayer1", 25, "FARDH_PRAYER", "2026-10-28:fajr"); add("prayer2", 15, "FARDH_PRAYER", "2026-10-28:dhuhr");
@@ -54,7 +58,7 @@ function fixture() {
       return sql.prepare(text).all(...query.values.map(value => value instanceof Date ? value.toISOString() : value));
     },
   };
-  const service = load("src/lib/community/qabila-history.ts", { "@prisma/client": { Prisma }, "@/lib/db": { db }, "./qabilas": qabilas });
+  const service = load("src/lib/community/qabila-history.ts", { "@prisma/client": { Prisma }, "@/lib/db": { db }, "./qabilas": qabilas, "./weekly-ledger-date": load("src/lib/community/weekly-ledger-date.ts", { "@prisma/client": { Prisma } }) });
   return { service, sql, add, familyLinks, mumAwards, membershipQuery: () => membershipQuery, close: () => sql.close() };
 }
 test("history totals reconcile with full quiz scores, prayers, attendance, bonuses and negative adjustments", async () => {
@@ -293,4 +297,56 @@ test("certificate activity filter reaches the shared endpoint for every authoriz
     assert.equal(route.received().activity, 'certificates');
     assert.equal((await route.run('qabila=Qabila%20Banu%20Asad&activity=unknown')).status,400);
   }
+});
+
+test("backdated Mum and Mumin certificates sort by award week before pagination without changing totals", async () => {
+  const f = fixture(); try {
+    for (let i = 0; i < 15; i++) {
+      const mum = i % 2 === 0;
+      f.sql.prepare(`INSERT INTO ${mum ? 'ParentRecognitionAward' : 'RecognitionAward'} VALUES(?,?)`).run(`award-${i}`, '2026-09-28');
+      f.add(`backdated-${i}`, 150, mum ? 'PARENT_RECOGNITION_MUM_OF_WEEK' : 'RECOGNITION_MUMIN_OF_WEEK', `award-${i}`, 'a', '2026-10-29T11:00:00.000Z');
+    }
+    const first = await f.service.getQabilaHistory({ qabila, page: 1, asOf });
+    const second = await f.service.getQabilaHistory({ qabila, page: 2, asOf });
+    assert.equal(first.totalEvents, 21);
+    assert.equal(first.totalPoints, 2330);
+    assert.equal(first.events.slice(0, 6).some(e => e.id.startsWith('backdated-')), false);
+    assert.ok(second.events.every(e => e.occurredAt === '2026-09-27T19:00:00.000Z'));
+    assert.equal(new Set([...first.events, ...second.events].map(e => e.id)).size, 20);
+    f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run('future-upload', '2026-09-28');
+    f.add('future-upload', 150, 'RECOGNITION_MUMIN_OF_WEEK', 'future-upload', 'a', '2026-10-30T10:00:00.000Z');
+    assert.equal((await f.service.getQabilaHistory({ qabila, page: 1, asOf })).totalEvents, 21);
+  } finally { f.close(); }
+});
+test("legacy certificates without a valid selected week retain their recorded date", async () => {
+  const f = fixture(); try {
+    f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run('legacy', null);
+    f.add('legacy', 150, 'RECOGNITION_MUMIN_OF_WEEK', 'legacy', 'a', '2026-10-29T11:00:00.000Z');
+    const history = await f.service.getQabilaHistory({ qabila, page: 1, asOf });
+    assert.equal(history.events[0].id, 'legacy');
+    assert.equal(history.events[0].occurredAt, '2026-10-29T11:00:00.000Z');
+  } finally { f.close(); }
+});
+
+test("recent leaderboard selects by award week before its bounded window", async () => {
+ const f = fixture(); try {
+  f.sql.exec("ALTER TABLE HousePointLedger ADD COLUMN houseId TEXT DEFAULT 'house'; CREATE TABLE HouseMembership(studentId TEXT, qabilaGroup TEXT); INSERT INTO HouseMembership VALUES('a','group')");
+  for (let i=0;i<110;i++) {
+   f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run(`old-${i}`, '2026-09-28');
+   f.add(`late-${i}`, 150, 'RECOGNITION_MUMIN_OF_WEEK', `old-${i}`, 'a', '2026-10-29T11:00:00.000Z');
+  }
+  // Add a distinct learner with recent activity which backdated uploads must not bury.
+  f.add('recent-learner', 20, 'ATTENDANCE_ON_TIME', 'recent-learner', 'c', '2026-10-28T11:00:00.000Z');
+  f.sql.exec("INSERT INTO HouseMembership VALUES('c','group')");
+  const db = {
+   house: {findUnique: async () => null},
+   $queryRaw: async query => f.sql.prepare(query.sql).all(...query.values),
+   housePointLedger: {findMany: async query => f.sql.prepare(`SELECT * FROM HousePointLedger WHERE id IN (${query.where.id.in.map(()=>'?').join(',')})`).all(...query.where.id.in).map(row=>({...row, awardedAt:new Date(row.awardedAt), house:{slug:'red-house'},student:{displayName:row.studentId,user:{firstName:row.studentId,lastName:''}}}))}
+  };
+  const service = load('src/lib/community/house-points.ts', {'@prisma/client':{Prisma},'@/lib/db':{db},'@/lib/community/point-display':{pointActivityReason:(_source,reason)=>reason},'./weekly-ledger-date':load('src/lib/community/weekly-ledger-date.ts',{'@prisma/client':{Prisma}})});
+  const events = await service.getRecentHousePointEvents('house', 2);
+  assert.equal(events[0].studentId, 'c');
+  assert.equal(events[0].awardedAt.toISOString(),'2026-10-28T11:00:00.000Z');
+  assert.equal((await service.getRecentHousePointEvents('house',2,'group'))[0].studentId,'c');
+ } finally { f.close(); }
 });

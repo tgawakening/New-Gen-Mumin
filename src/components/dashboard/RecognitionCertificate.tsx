@@ -42,7 +42,7 @@ export function RecognitionCertificate(props: Props) {
         </section>
         <p className={styles.blessing}>{mum ? "May Allah bless your care, patience and every quiet effort." : "May Allah bless your efforts and help your goodness grow."}</p>
         <footer className={styles.footer}>
-          <div><strong>{props.date}</strong><span>Date awarded</span></div>
+          <div><strong>{props.date}</strong><span>{props.week ? "Award week begins" : "Date awarded"}</span></div>
           <div className={styles.signature}><strong>{props.teacher}</strong><span>Gen-Mumin faculty</span></div>
         </footer>
         <div className={styles.reference}><span>{mum ? "Nurturing faith. Inspiring generations." : "Character is the achievement that lasts."}</span><span>ID {props.code.slice(-8).toUpperCase()}</span></div>

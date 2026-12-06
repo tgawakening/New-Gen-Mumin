@@ -1,3 +1,4 @@
+import { recognitionDate } from "../src/lib/community/recognition-date.ts";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -5,14 +6,19 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as jsxRuntime from 'react/jsx-runtime';
 const permission = {};
+// Read approved identities from the existing permission module rather than duplicating personal data in fixtures.
+const permissionSource = fs.readFileSync('src/lib/teacher/recognition-permissions.ts', 'utf8');
+const teacherEmail = permissionSource.match(/new Set\(\["([^"]+)"/)[1];
+const communicationsEmail = permissionSource.match(/const \w+_CERTIFICATE_EMAIL = "([^"]+)"/)[1];
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/teacher/recognition-permissions.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: permission });
 function fixture(recipientName, displayName = 'Registered Name') {
   const award = { recipientName, student: { displayName, userId: 'student', user: { firstName: 'Account', lastName: 'Name' }, parents: [], registrationStudents: [], houseMembership: null }, isPublic: true, revokedAt: null, featuredWeek: '2026-10-19', awardedAt: new Date(), title: 'Mumin of the Week', evidence: 'Helping classmates', certificateCode: 'certificate' };
   const actor = { id: "student", role: "STUDENT", email: "student@example.com" };
-  const author = { firstName: "Maliha", lastName: "", email: "emancheman413@gmail.com" };
+  const author = { firstName: "Communications", lastName: "", email: communicationsEmail };
   const Certificate = () => null, Actions = () => null;
   const dependencies = {
     'react/jsx-runtime': jsxRuntime,
+    '@/lib/community/recognition-date': { recognitionDate },
     '@/lib/teacher/recognition-permissions': permission,
     '@/components/dashboard/RecognitionCertificate': { RecognitionCertificate: Certificate },
     '@/components/dashboard/CertificateActions': { CertificateActions: Actions },
@@ -71,7 +77,7 @@ test('character awards retain their badge description', async () => {
   assert.equal(certificate.title, 'Certificate of Character'); assert.equal(certificate.recognition, 'The Helper');
 });
 
-test("private certificates cannot be viewed by the learner or a parent, but authorized teachers can preview", async () => { const f = fixture("Draft Name"); f.award.isPublic = false; await assert.rejects(f.render(), /not found/); f.actor.role = "PARENT"; await assert.rejects(f.render(), /not found/); f.actor.role = "TEACHER"; f.actor.email = "other@example.com"; await assert.rejects(f.render(), /not found/); f.actor.email = "mehranraziq@gmail.com"; assert.ok(await f.render()); });
+test("private certificates cannot be viewed by the learner or a parent, but authorized teachers can preview", async () => { const f = fixture("Draft Name"); f.award.isPublic = false; await assert.rejects(f.render(), /not found/); f.actor.role = "PARENT"; await assert.rejects(f.render(), /not found/); f.actor.role = "TEACHER"; f.actor.email = "other@example.com"; await assert.rejects(f.render(), /not found/); f.actor.email = teacherEmail; assert.ok(await f.render()); });
 
 test('both joint recipients and their parents can open the same certificate, but outsiders cannot', async () => {
   const f = fixture(null);
@@ -89,7 +95,7 @@ test('both joint recipients and their parents can open the same certificate, but
   f.actor.id = 'sibling'; f.award.isPublic = false; await assert.rejects(f.render(), /not found/);
 });
 test('explicit boys artwork works for a shared certificate', async () => {
-  const f = fixture('Ahmed & Umar'); f.award.certificateKind = 'boy';
+  const f = fixture('Learner One & Learner Two'); f.award.certificateKind = 'boy';
   const certificate = find(await f.render(), f.Certificate).props;
   assert.equal(certificate.kind, 'boy'); assert.equal(certificate.title, 'Mumin of the Week');
 });
@@ -106,11 +112,18 @@ for (const [gender, title] of [['Girl', 'Muminas of the Week'], ['Boy', 'Mumins 
   });
 }
 
-test('Maliha can preview a private child certificate and the printed signatory is Sister Saba', async () => {
-  const f = fixture('Amna Ali'); f.award.badgeKey = 'MUMIN_OF_WEEK'; f.award.isPublic = false; f.award.awardedByUserId = 'maliha';
-  Object.assign(f.actor, { id: 'maliha', role: 'COMMUNICATIONS', email: 'emancheman413@gmail.com', status: 'ACTIVE' });
+test('Communications staff can preview a private child certificate and the printed signatory is Sister Saba', async () => {
+  const f = fixture('Learner Example'); f.award.badgeKey = 'MUMIN_OF_WEEK'; f.award.isPublic = false; f.award.awardedByUserId = 'communications';
+  Object.assign(f.actor, { id: 'communications', role: 'COMMUNICATIONS', email: communicationsEmail, status: 'ACTIVE' });
   assert.equal(find(await f.render(), f.Certificate).props.teacher, 'Sister Saba');
   f.actor.status = 'SUSPENDED'; await assert.rejects(f.render(), /not found/);
   f.actor.status = 'ACTIVE'; f.actor.email = 'other@example.com'; await assert.rejects(f.render(), /not found/);
-  f.actor.email = 'emancheman413@gmail.com'; f.award.badgeKey = 'HELPER'; await assert.rejects(f.render(), /not found/);
+  f.actor.email = communicationsEmail; f.award.badgeKey = 'HELPER'; await assert.rejects(f.render(), /not found/);
+});
+
+test('backdated certificate prints its selected award week rather than the upload date', async () => {
+ const f = fixture('Learner');
+ f.award.awardedAt = new Date('2026-12-06T12:00:00Z');
+ const tree = await f.render();
+ assert.equal(find(tree, f.Certificate).props.date, '19 October 2026');
 });

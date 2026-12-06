@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { weeklyLedgerJoins, weeklyLedgerDate } from "./weekly-ledger-date";
 import { pointActivityReason } from "@/lib/community/point-display";
 import "server-only";
 
@@ -224,13 +226,22 @@ export async function getHouseTeamMembers(houseId: string) {
 
 export async function getRecentHousePointEvents(houseId: string, take = 8, qabilaGroup?: string | null) {
   const houseIds = await getCanonicalHouseIdsForHouseId(houseId);
-  const rows = await db.housePointLedger.findMany({
-    where: qabilaGroup
-      ? { points: { gt: 0 }, student: { houseMembership: { qabilaGroup } } }
-      : { points: { gt: 0 }, houseId: { in: houseIds } },
-    orderBy: { awardedAt: "desc" },
-    take: Math.max(100, take * 20),
+  if (!qabilaGroup && !houseIds.length) return [];
+  const ordered = await db.$queryRaw<Array<{ id: string; eventDate: Date }>>(Prisma.sql`
+    SELECT l.id, ${weeklyLedgerDate} AS eventDate FROM HousePointLedger l ${weeklyLedgerJoins}
+    WHERE l.points > 0 AND ${qabilaGroup
+      ? Prisma.sql`l.studentId IN (SELECT studentId FROM HouseMembership WHERE qabilaGroup = ${qabilaGroup})`
+      : Prisma.sql`l.houseId IN (${Prisma.join(houseIds)})`}
+    ORDER BY eventDate DESC, l.id DESC LIMIT ${Math.max(100, take * 20)}
+  `);
+  const records = await db.housePointLedger.findMany({
+    where: { id: { in: ordered.map(row => row.id) } },
     include: { student: { include: { user: true } }, house: true },
+  });
+  const byId = new Map(records.map(row => [row.id, row]));
+  const rows = ordered.flatMap(event => {
+    const row = byId.get(event.id);
+    return row ? [{ ...row, awardedAt: new Date(event.eventDate) }] : [];
   });
 
   type GroupedEvent = {
