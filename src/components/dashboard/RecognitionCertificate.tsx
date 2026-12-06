@@ -4,7 +4,7 @@ import styles from "./RecognitionCertificate.module.css";
 
 type Props = {
   kind: "mum" | "boy" | "girl" | "neutral";
-  name: string; title: string; recognition: string; evidence: string;
+  name: string; recipientNames?: string[]; title: string; recognition: string; evidence: string;
   week?: string; date: string; teacher: string; code: string; qabila?: string;
 };
 
@@ -32,6 +32,7 @@ export function RecognitionCertificate(props: Props) {
         <div className={styles.recipient}>
           <p className={styles.eyebrow}>{mum ? "With heartfelt appreciation for" : "Proudly presented to"}</p>
           <h2 className={props.name.length > 32 ? styles.longName : undefined}>{props.name}</h2>
+          {props.recipientNames && <p className={styles.groupNames}><span>Recognising</span>{props.recipientNames.join(", ")}</p>}
           <div className={styles.goldLine} />
           {props.qabila && <p className={styles.qabila}>{props.qabila}</p>}
         </div>

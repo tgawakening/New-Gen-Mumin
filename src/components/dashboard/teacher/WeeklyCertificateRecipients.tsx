@@ -12,6 +12,10 @@ export function WeeklyCertificateRecipients({ students }: { students: Student[] 
     <button type="button" onClick={() => setExpanded(!expanded || rows.some(row => !row.id || !row.name.trim()))} aria-expanded={expanded} aria-controls="weekly-certificate-children" className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm font-semibold text-[#22304a]">
       <span>{rows.length === 1 ? "One child" : `${rows.length} children · shared certificate`}<span className="mt-1 block text-xs font-normal text-[#617184]">{rows.filter(row => row.id).map(row => row.name).join(", ") || "Choose children and edit their printed names"}</span></span><span>{expanded ? "Collapse −" : "Edit +"}</span>
     </button>
+    {rows.length > 1 && <label className="mt-3 grid gap-1 text-sm font-semibold text-[#22304a]">Group / class name (optional)
+      <input name="groupName" maxLength={80} placeholder="e.g. Badr Class" className="min-h-11 rounded-xl border border-[#d8e3ed] bg-white p-3 text-base font-normal" />
+      <span className="text-xs font-normal text-[#617184]">Shown as the main name, with the children listed alphabetically below.</span>
+    </label>}
     <div id="weekly-certificate-children" hidden={!expanded} className="mt-3 space-y-3">
       {rows.map((row, index) => <div key={row.key} className="grid gap-2 rounded-xl border border-[#dce4ed] bg-white p-3 sm:grid-cols-[1fr_1fr_auto]">
         <label className="grid gap-1 text-xs font-semibold text-[#22304a]">Child {index + 1}

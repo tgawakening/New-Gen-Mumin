@@ -1186,6 +1186,7 @@ model RecognitionAward {
   category        String
   description     String
   recipientName   String?
+  groupName       String?
   evidence        String?
   awardedByUserId String?
   beneficiaryStudentId String?

@@ -44,3 +44,6 @@
 @media print { .artwork { width:277mm!important; min-width:0!important; max-width:none!important; box-shadow:none; margin:0; print-color-adjust:exact; -webkit-print-color-adjust:exact; } .sheet { break-inside:avoid; } }
 
 @page { size: A4 landscape; margin: 7mm; }
+
+.groupNames { font-size:1.3cqw; line-height:1.65; margin:0 0 1.2cqw; color:var(--ink); overflow-wrap:anywhere; text-wrap:pretty; }
+.groupNames span { display:block; font-size:.85cqw; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:.35cqw; }

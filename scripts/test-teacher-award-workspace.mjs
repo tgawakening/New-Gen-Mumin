@@ -1,3 +1,4 @@
+import * as groupDisplay from "../src/lib/community/certificate-group-display.ts";
 import * as recognitionDates from "../src/lib/community/recognition-date.ts";
 import * as recipientSelection from "../src/lib/community/weekly-certificate-recipients.ts";
 import assert from "node:assert/strict";
@@ -60,9 +61,9 @@ test("unassigned teachers see an explanation instead of an unusable form", () =>
   assert.doesNotMatch(html, /<form/);
 });
 
-async function workspace(params = {}, email = teacherEmail, role = "TEACHER", status = "ACTIVE") {
+async function workspace(params = {}, email = teacherEmail, role = "TEACHER", status = "ACTIVE", history = []) {
   const AwardForm = () => null;
-  let writes = 0; const inputs = []; let dashboardReads = 0;
+  let writes = 0; const inputs = []; const updates = []; let dashboardReads = 0;
   const actor = { id: "teacher", role, email, status };
   let certificateStudents = [...students.map(student => ({ ...student, gender: "Girl" })), { id: "extra", name: "Learner Extra", gender: "Girl" }];
   const definition = [{ key: "MUMIN_OF_WEEK", title: "Mumin of the Week" }, ...badges];
@@ -70,6 +71,7 @@ async function workspace(params = {}, email = teacherEmail, role = "TEACHER", st
     "@/components/dashboard/teacher/WeeklyCertificateRecipients": { WeeklyCertificateRecipients },
     "@/lib/community/weekly-certificate-recipients": recipientSelection,
     "@/lib/community/recognition-date": recognitionDates,
+    "@/lib/community/certificate-group-display": groupDisplay,
     "@/components/dashboard/teacher/CertificatePublication": { CertificatePublicField: icon, CertificatePublicationControl: icon, HideWeeklyCertificates: icon },
     "@/lib/community/certificate-publication": { setCertificatePublication: async () => {} },
     "@/app/teacher/certificate-actions": { refreshCertificatePortals: async () => {} },
@@ -95,7 +97,7 @@ async function workspace(params = {}, email = teacherEmail, role = "TEACHER", st
     "@/lib/community/point-awards": { pointDayKey: () => "2026-10-25" },
     "@/lib/teacher/dashboard": { getTeacherDashboardData: async () => { dashboardReads++; return { rosters: [{ students }] }; } },
     "@/lib/teacher/nav": { getTeacherNavItems: () => [] },
-    "@/lib/db": { db: { recognitionAward: { findMany: async () => [] } } },
+    "@/lib/db": { db: { recognitionAward: { findMany: async () => history, findUnique: async ({where}) => history.find(award=>award.id===where.id), update: async ({where,data}) => {updates.push({where,data}); return {...history.find(award=>award.id===where.id),...data};} } } },
   });
   const tree = await Page({ searchParams: Promise.resolve(params) });
   function find(node) {
@@ -104,7 +106,7 @@ async function workspace(params = {}, email = teacherEmail, role = "TEACHER", st
     for (const child of [node.props?.children].flat(Infinity)) { const result = find(child); if (result) return result; }
     return null;
   }
-  return { form: find(tree), tree, inputs, actor, setCertificateStudents: value => { certificateStudents = value; }, dashboardReads: () => dashboardReads, writes: () => writes };
+  return { form: find(tree), tree, inputs, updates, actor, setCertificateStudents: value => { certificateStudents = value; }, dashboardReads: () => dashboardReads, writes: () => writes };
 }
 function payload(patch) {
   const data = new FormData();
@@ -222,4 +224,26 @@ test('multi-child form accepts edited names without legacy single-child fields a
  stale.setCertificateStudents(students);
  await assert.rejects(stale.form.props.action(data),/eligible/);
  assert.equal(stale.writes(),0);
+});
+
+test('staff can label an existing shared certificate without changing membership, publication or points', async()=>{
+ const child=(id,name)=>({id,displayName:name,user:{firstName:name,lastName:''}});
+ const history=[{id:'existing',badgeKey:'MUMIN_OF_WEEK',title:'Muminas of the Week',student:child('a','Child A'),secondStudent:child('b','Child B'),additionalRecipients:[{student:child('c','Child C')}],recipientName:'Child C & Child A & Child B',groupName:null,isPublic:true,featuredWeek:'2026-11-16',awardedAt:new Date(),certificateCode:'existing-code',pointsBonus:150}];
+ const page=await workspace({tab:'certificate'},teacherEmail,'TEACHER','ACTIVE',history);
+ function find(node){
+  if(!node||typeof node!=='object')return null;
+  if(node.type==='form' && [node.props?.children].flat(Infinity).some(child=>child?.type==='button'&&child.props.children==='Save group name'))return node;
+  for(const child of [node.props?.children].flat(Infinity)){const result=find(child);if(result)return result;}
+  return null;
+ }
+ const form=find(page.tree); assert.ok(form);
+ const data=new FormData(); data.set('awardId','existing'); data.set('groupName',' Badr   Class ');
+ await assert.rejects(form.props.action(data),/updated=1/);
+ assert.equal(page.updates.length,1);
+ assert.equal(page.updates[0].data.groupName,'Badr Class');
+ assert.equal(page.updates[0].data.title,'Mumins of the Week');
+ assert.deepEqual(Object.keys(page.updates[0].data).sort(),['groupName','title']);
+ page.actor.status='SUSPENDED'; page.actor.role='COMMUNICATIONS'; page.actor.email=communicationsEmail;
+ await assert.rejects(form.props.action(data),/auth\/login/);
+ assert.equal(page.updates.length,1);
 });
