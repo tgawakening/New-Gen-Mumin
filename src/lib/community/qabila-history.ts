@@ -1,3 +1,4 @@
+import { weeklyLedgerJoins, weeklyLedgerDate } from "./weekly-ledger-date";
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -46,8 +47,8 @@ function eventQuery(ids: string[], asOf: Date) {
   return Prisma.sql`
     SELECT MIN(l.id) AS id, l.studentId, SUM(l.points) AS points,
       CASE WHEN l.sourceType = 'FARDH_PRAYER' THEN CONCAT('Fardh tracker: ', COUNT(*), '/5 prayers completed (', LEFT(MAX(l.sourceId), 10), ')') ELSE MAX(l.reason) END AS reason,
-      l.sourceType, MAX(l.awardedAt) AS occurredAt, NULL AS correctCount, NULL AS questionCount, NULL AS quizEarnedPoints, NULL AS snapshotCount
-    FROM HousePointLedger l
+      l.sourceType, MAX(${weeklyLedgerDate}) AS occurredAt, NULL AS correctCount, NULL AS questionCount, NULL AS quizEarnedPoints, NULL AS snapshotCount
+    FROM HousePointLedger l ${weeklyLedgerJoins}
     WHERE l.studentId IN (${learners}) AND l.awardedAt <= ${asOf} AND l.sourceType NOT IN ('QUIZ_LIVE_ANSWER', 'SUNNAH_DAILY', 'SUNNAH_TASK')
       AND (l.sourceType <> 'QUIZ' OR NOT EXISTS (SELECT 1 FROM QuizAttempt a WHERE a.id = l.sourceId AND a.studentId = l.studentId AND a.submittedAt <= ${asOf} AND (a.autoScore IS NOT NULL OR a.manualScore IS NOT NULL)))
     GROUP BY l.studentId, l.sourceType,

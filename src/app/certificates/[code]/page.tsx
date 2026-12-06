@@ -1,3 +1,4 @@
+import { recognitionDate } from "@/lib/community/recognition-date";
 import { canAwardWeeklyCertificates, weeklyCertificateSignatory } from "@/lib/teacher/recognition-permissions";
 import { RecognitionCertificate } from "@/components/dashboard/RecognitionCertificate";
 import { recognitionWeekLabel } from "@/lib/community/recognition-week";
@@ -27,5 +28,5 @@ export default async function CertificatePage({ params }: Props) {
   const weeklyTitle = kind === "girl" ? (recipients.length > 1 ? "Muminas of the Week" : "Mumina of the Week") : (recipients.length > 1 ? "Mumins of the Week" : "Mumin of the Week");
   const title = weekly ? weeklyTitle : "Certificate of Character";
   const recognition = award.badgeKey === "MUMIN_OF_WEEK" || ["Mumin of the Week", "Mumina of the Week", "Mumins of the Week", "Muminas of the Week"].includes(award.title) ? weeklyTitle : award.title;
-  return <main className="min-h-screen bg-[#edf1f3] px-3 py-6 sm:p-8 print:bg-white print:p-0"><div className="overflow-x-auto" data-certificate-preview><RecognitionCertificate kind={kind} name={name} title={title} recognition={recognition} evidence={award.evidence ?? award.description ?? "In recognition of your effort, growth and beautiful character."} week={award.featuredWeek ? recognitionWeekLabel(award.featuredWeek) : undefined} date={new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "Asia/Karachi" }).format(award.awardedAt)} teacher={teacherName} code={award.certificateCode} qabila={qabila?.name} /></div><CertificateActions filename={name + " " + (weekly ? weeklyTitle : award.title)}/></main>;
+  return <main className="min-h-screen bg-[#edf1f3] px-3 py-6 sm:p-8 print:bg-white print:p-0"><div className="overflow-x-auto" data-certificate-preview><RecognitionCertificate kind={kind} name={name} title={title} recognition={recognition} evidence={award.evidence ?? award.description ?? "In recognition of your effort, growth and beautiful character."} week={award.featuredWeek ? recognitionWeekLabel(award.featuredWeek) : undefined} date={new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "Asia/Karachi" }).format(recognitionDate(award))} teacher={teacherName} code={award.certificateCode} qabila={qabila?.name} /></div><CertificateActions filename={name + " " + (weekly ? weeklyTitle : award.title)}/></main>;
 }
