@@ -15,7 +15,7 @@ export async function saveWeeklyRecognition(data: Prisma.RecognitionAwardUncheck
     const additional = [...additionalStudentIds].sort();
     if (new Set(additional).size !== additional.length || additional.some(id => id === data.studentId || id === data.secondStudentId) || additional.length > 18 || (additional.length && !data.secondStudentId)) throw new Error("Choose distinct certificate recipients.");
     if (previous && JSON.stringify((previous.additionalRecipients ?? []).map(recipient => recipient.studentId).sort()) !== JSON.stringify(additional)) throw new Error("This certificate already has different recipients.");
-    const award = await tx.recognitionAward.upsert({ where, create: { ...data, pointsBonus: 150 }, update: { title: data.title, ...(data.recipientName ? { recipientName: data.recipientName } : {}), ...(data.certificateKind ? { certificateKind: data.certificateKind } : {}) } });
+    const award = await tx.recognitionAward.upsert({ where, create: { ...data, pointsBonus: 150 }, update: { title: data.title, ...(data.groupName !== undefined ? { groupName: data.groupName } : {}), ...(data.recipientName ? { recipientName: data.recipientName } : {}), ...(data.certificateKind ? { certificateKind: data.certificateKind } : {}) } });
     if (additional.length) await tx.recognitionAwardRecipient.createMany({ data: additional.map(studentId => ({ awardId: award.id, studentId })), skipDuplicates: true });
     if (award.isPublic && !award.revokedAt && !award.secondStudentId) {
       await tx.housePointLedger.createMany({ data: [{

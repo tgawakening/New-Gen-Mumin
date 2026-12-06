@@ -1,3 +1,4 @@
+import { weeklyCertificateTitle } from "./certificate-group-display";
 import { newestRecognitionFirst } from "@/lib/community/recognition-date";
 import { saveWeeklyRecognition } from "@/lib/community/weekly-recognition-save";
 import "server-only";
@@ -53,7 +54,7 @@ async function alertRosterTeachers(input: Parameters<typeof notifyRosterTeachers
 }
 
 export async function awardRecognition(input: {
-  studentId: string; badgeKey: string; evidence: string; awardedByUserId?: string; recipientName?: string; secondStudentId?: string; additionalStudentIds?: string[]; certificateKind?: "boy" | "girl";
+  studentId: string; badgeKey: string; evidence: string; awardedByUserId?: string; recipientName?: string; groupName?: string | null; secondStudentId?: string; additionalStudentIds?: string[]; certificateKind?: "boy" | "girl";
   sourceType: string; sourceId: string; pointsBonus?: number; featuredWeek?: string; beneficiaryStudentId?: string;
 }) {
   const definition = CHARACTER_BADGES.find((badge) => badge.key === input.badgeKey);
@@ -68,9 +69,9 @@ export async function awardRecognition(input: {
     const ids = [input.studentId, ...(input.secondStudentId ? [input.secondStudentId] : []), ...(input.additionalStudentIds ?? [])];
     if (ids.length > 20 || new Set(ids).size !== ids.length || ((input.additionalStudentIds?.length ?? 0) > 0 && !input.secondStudentId)) throw new Error("Choose up to 20 different children.");
     input = { ...input, pointsBonus: 150 };
-    const weeklyTitle = `${input.certificateKind === "girl" ? "Mumina" : "Mumin"}${input.secondStudentId ? "s" : ""} of the Week`;
+    const weeklyTitle = weeklyCertificateTitle(input.certificateKind, ids.length);
     const membership = await ensureStudentHouseMembership(input.studentId);
-    const saved = await saveWeeklyRecognition({ studentId: input.studentId, badgeKey: definition.key, title: weeklyTitle, category: definition.category, description: definition.description, evidence: input.evidence, recipientName, secondStudentId: input.secondStudentId, certificateKind: input.certificateKind, awardedByUserId: input.awardedByUserId, sourceType: input.sourceType, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false }, membership.houseId, input.additionalStudentIds);
+    const saved = await saveWeeklyRecognition({ studentId: input.studentId, badgeKey: definition.key, title: weeklyTitle, category: definition.category, description: definition.description, evidence: input.evidence, recipientName, groupName: input.groupName, secondStudentId: input.secondStudentId, certificateKind: input.certificateKind, awardedByUserId: input.awardedByUserId, sourceType: input.sourceType, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false }, membership.houseId, input.additionalStudentIds);
     return saved.award;
   } else {
     const membership = await ensureStudentHouseMembership(input.studentId);

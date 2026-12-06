@@ -82,3 +82,14 @@ test("group recipient rows save atomically and retries cannot change the group",
  await assert.rejects(f.save(group,'house-1',['child-3','child-3']),/distinct/);
  await assert.rejects(f.save(group,'house-1',['child-1']),/distinct/);
 });
+
+test("resaving a group name keeps the certificate identity, recipients and credits", async()=>{
+ const f=fixture(); const group={...data,secondStudentId:'child-2',isPublic:false,groupName:'Class One'};
+ await f.save(group,'house-1',['child-3']);
+ const id=f.state().award.id;
+ await f.save({...group,groupName:'Badr Class'},'house-1',['child-3']);
+ assert.equal(f.state().award.id,id);
+ assert.equal(f.state().award.groupName,'Badr Class');
+ assert.equal(f.state().recipients[0].studentId,'child-3');
+ assert.equal(f.state().ledger.length,0);
+});

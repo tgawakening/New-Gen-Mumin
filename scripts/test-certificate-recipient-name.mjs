@@ -1,3 +1,4 @@
+import * as groupDisplay from "../src/lib/community/certificate-group-display.ts";
 import { recognitionDate } from "../src/lib/community/recognition-date.ts";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ function fixture(recipientName, displayName = 'Registered Name') {
   const dependencies = {
     'react/jsx-runtime': jsxRuntime,
     '@/lib/community/recognition-date': { recognitionDate },
+    '@/lib/community/certificate-group-display': groupDisplay,
     '@/lib/teacher/recognition-permissions': permission,
     '@/components/dashboard/RecognitionCertificate': { RecognitionCertificate: Certificate },
     '@/components/dashboard/CertificateActions': { CertificateActions: Actions },
@@ -86,10 +88,10 @@ test('both joint recipients and their parents can open the same certificate, but
   for (const id of ['student', 'sibling', 'sibling-parent']) {
     f.actor.id = id; f.actor.role = id.endsWith('parent') ? 'PARENT' : 'STUDENT';
     const tree = await f.render();
-    assert.equal(find(tree, f.Certificate).props.name, 'Registered Name & Sibling Name');
-    assert.equal(find(tree, f.Certificate).props.title, 'Muminas of the Week');
-    assert.equal(find(tree, f.Certificate).props.recognition, 'Muminas of the Week');
-    assert.equal(find(tree, f.Actions).props.filename, 'Registered Name & Sibling Name Muminas of the Week');
+    assert.equal(find(tree, f.Certificate).props.name, 'Our weekly achievers');
+    assert.equal(find(tree, f.Certificate).props.title, 'Mumins of the Week');
+    assert.equal(find(tree, f.Certificate).props.recognition, 'Mumins of the Week');
+    assert.equal(find(tree, f.Actions).props.filename, 'Our weekly achievers Mumins of the Week');
   }
   f.actor.id = 'outsider'; await assert.rejects(f.render(), /not found/);
   f.actor.id = 'sibling'; f.award.isPublic = false; await assert.rejects(f.render(), /not found/);
@@ -100,7 +102,7 @@ test('explicit boys artwork works for a shared certificate', async () => {
   assert.equal(certificate.kind, 'boy'); assert.equal(certificate.title, 'Mumin of the Week');
 });
 
-for (const [gender, title] of [['Girl', 'Muminas of the Week'], ['Boy', 'Mumins of the Week']]) {
+for (const [gender, title] of [['Girl', 'Mumins of the Week'], ['Boy', 'Mumins of the Week']]) {
   test(`two ${gender} recipients use the plural title and filename automatically`, async () => {
     const f = fixture('Sibling One & Sibling Two');
     f.award.student.registrationStudents = [{ gender }];
@@ -108,7 +110,7 @@ for (const [gender, title] of [['Girl', 'Muminas of the Week'], ['Boy', 'Mumins 
     const tree = await f.render();
     assert.equal(find(tree, f.Certificate).props.title, title);
     assert.equal(find(tree, f.Certificate).props.recognition, title);
-    assert.equal(find(tree, f.Actions).props.filename, 'Sibling One & Sibling Two ' + title);
+    assert.equal(find(tree, f.Actions).props.filename, 'Our weekly achievers ' + title);
   });
 }
 
@@ -136,8 +138,21 @@ test('all group recipients and their parents can open the shared plural certific
   f.actor.id=id; f.actor.role=id.endsWith('parent')?'PARENT':'STUDENT';
   const certificate=find(await f.render(),f.Certificate).props;
   assert.equal(certificate.title,'Mumins of the Week');
-  assert.equal(certificate.name,'Registered Name & Learner Two & Learner Three');
+  assert.equal(certificate.name,'Our weekly achievers');
  }
  f.actor.id='outsider'; await assert.rejects(f.render(),/not found/);
  f.actor.id='third'; f.award.isPublic=false; await assert.rejects(f.render(),/not found/);
+});
+
+test('existing groups show an editable collective heading with an alphabetical compact roster', async()=>{
+ const f=fixture('Learner Z & Learner A & Learner M');
+ f.award.secondStudent={...f.award.student,userId:'second'};
+ f.award.additionalRecipients=[{student:{...f.award.student,userId:'third'}}];
+ f.award.certificateKind='girl'; f.award.groupName='Badr Class';
+ const props=find(await f.render(),f.Certificate).props;
+ assert.equal(props.title,'Mumins of the Week');
+ assert.equal(props.recognition,'Mumins of the Week');
+ assert.equal(props.name,'Badr Class');
+ assert.deepEqual(Array.from(props.recipientNames),['Learner A','Learner M','Learner Z']);
+ assert.equal(props.qabila,undefined);
 });
