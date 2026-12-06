@@ -127,3 +127,17 @@ test('backdated certificate prints its selected award week rather than the uploa
  const tree = await f.render();
  assert.equal(find(tree, f.Certificate).props.date, '19 October 2026');
 });
+
+test('all group recipients and their parents can open the shared plural certificate, but outsiders cannot', async()=>{
+ const f=fixture(null); f.award.badgeKey='MUMIN_OF_WEEK'; f.award.certificateKind='boy';
+ f.award.secondStudent={...f.award.student,displayName:'Learner Two',userId:'second'};
+ f.award.additionalRecipients=[{student:{...f.award.student,displayName:'Learner Three',userId:'third',parents:[{parent:{userId:'third-parent'}}]}}];
+ for (const id of ['student','second','third','third-parent']) {
+  f.actor.id=id; f.actor.role=id.endsWith('parent')?'PARENT':'STUDENT';
+  const certificate=find(await f.render(),f.Certificate).props;
+  assert.equal(certificate.title,'Mumins of the Week');
+  assert.equal(certificate.name,'Registered Name & Learner Two & Learner Three');
+ }
+ f.actor.id='outsider'; await assert.rejects(f.render(),/not found/);
+ f.actor.id='third'; f.award.isPublic=false; await assert.rejects(f.render(),/not found/);
+});

@@ -11,10 +11,10 @@ type Props = { params: Promise<{ code: string }> };
 export default async function CertificatePage({ params }: Props) {
   const session = await getCurrentSession(); if (!session) redirect("/auth/login");
   const { code } = await params;
-  const award = await db.recognitionAward.findUnique({ where: { certificateCode: code }, include: { secondStudent: { include: { user: true, parents: { include: { parent: true } } } }, student: { include: { user: true, parents: { include: { parent: true } }, houseMembership: true, registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { gender: true } } } } } });
+  const award = await db.recognitionAward.findUnique({ where: { certificateCode: code }, include: { additionalRecipients: { include: { student: { include: { user: true, parents: { include: { parent: true } } } } } }, secondStudent: { include: { user: true, parents: { include: { parent: true } } } }, student: { include: { user: true, parents: { include: { parent: true } }, houseMembership: true, registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { gender: true } } } } } });
   if (!award || (!award.isPublic && session.user.role !== "ADMIN" && !canAwardWeeklyCertificates(session.user)) || award.revokedAt) notFound();
   if (session.user.role === "COMMUNICATIONS" && award.badgeKey !== "MUMIN_OF_WEEK") notFound();
-  const recipients = [award.student, ...(award.secondStudent ? [award.secondStudent] : [])];
+  const recipients = [award.student, ...(award.secondStudent ? [award.secondStudent] : []), ...(award.additionalRecipients ?? []).map(recipient => recipient.student)];
   const allowed = session.user.role === "ADMIN" || session.user.role === "TEACHER" || canAwardWeeklyCertificates(session.user) || recipients.some(student => student.userId === session.user.id || student.parents.some((link) => link.parent.userId === session.user.id)); if (!allowed) notFound();
   const teacher = award.awardedByUserId ? await db.user.findUnique({ where: { id: award.awardedByUserId }, select: { firstName: true, lastName: true, email: true } }) : null;
   const name = award.recipientName?.trim() || recipients.map(student => student.displayName || `${student.user.firstName} ${student.user.lastName ?? ""}`.trim()).join(" & ");

@@ -16,7 +16,7 @@ export async function setCertificatePublication(input: { userId: string; awardId
     else await tx.$queryRaw`SELECT id FROM RecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
     const award = input.parent
       ? await tx.parentRecognitionAward.findUnique({ where: { id: input.awardId } })
-      : await tx.recognitionAward.findUnique({ where: { id: input.awardId } });
+      : await tx.recognitionAward.findUnique({ where: { id: input.awardId }, include: { additionalRecipients: true } });
     if (!award || award.revokedAt || (!input.parent && award.badgeKey !== "MUMIN_OF_WEEK")) throw new Error("Weekly certificate not found.");
     const href = `${input.parent ? "/parent-certificates" : "/certificates"}/${award.certificateCode}`;
     const sourceType = input.parent ? "PARENT_RECOGNITION_MUM_OF_WEEK" : "RECOGNITION_MUMIN_OF_WEEK";
@@ -36,7 +36,10 @@ export async function setCertificatePublication(input: { userId: string; awardId
     const studentId = "studentId" in award ? award.studentId : undefined;
     const student = studentId ? await tx.studentProfile.findUnique({ where: { id: studentId }, include: { user: true, houseMembership: true, parents: { include: { parent: { include: { user: true } } } } } }) : null;
     const secondStudent = "secondStudentId" in award && award.secondStudentId ? await tx.studentProfile.findUnique({ where: { id: award.secondStudentId }, include: { user: true, houseMembership: true, parents: { include: { parent: { include: { user: true } } } } } }) : null;
-    const students = [student, secondStudent].filter((child): child is NonNullable<typeof student> => child !== null);
+    const extraIds = "additionalRecipients" in award ? award.additionalRecipients.map(recipient => recipient.studentId) : [];
+    const extraStudents = extraIds.length ? await tx.studentProfile.findMany({ where: { id: { in: extraIds } }, include: { user: true, houseMembership: true, parents: { include: { parent: { include: { user: true } } } } } }) : [];
+    const students = [...new Map([student, secondStudent, ...extraStudents].filter((child): child is NonNullable<typeof student> => child !== null).map(child => [child.id, child])).values()];
+    const childShares = new Map(mumCertificateShares(students.map(student => ({ studentId: student.id, student }))).map(share => [share.studentId, share.points]));
     if (input.parent && award.badgeKey === "MUM_OF_WEEK") {
       const shares = mumCertificateShares(links);
       if (!shares.length) throw new Error("Assign at least one linked child to a Qabila before publishing this Mum certificate.");
@@ -47,20 +50,28 @@ export async function setCertificatePublication(input: { userId: string; awardId
       })) });
       await tx.parentRecognitionAward.update({ where: { id: award.id }, data: { pointsStudentId: null } });
     } else if (!input.parent) {
-      if (!student || ("secondStudentId" in award && award.secondStudentId && !secondStudent) || students.some(child => !child.houseMembership?.qabilaGroup)) throw new Error("Assign every recipient to a Qabila before publishing this weekly certificate. Its 150 points cannot be credited yet.");
+      if (extraStudents.length !== extraIds.length || !student || ("secondStudentId" in award && award.secondStudentId && !secondStudent) || students.some(child => !child.houseMembership?.qabilaGroup)) throw new Error("Assign every recipient to a Qabila before publishing this weekly certificate. Its 150 points cannot be credited yet.");
       // Replace all shares under the award lock, so retries and hiding stay safe.
       await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
-      await tx.housePointLedger.createMany({ data: students.map(child => ({ studentId: child.id, houseId: child.houseMembership!.houseId, sourceType, sourceId: award.id, points: 150 / students.length, reason: `${award.title}: ${award.evidence || "Weekly recognition"}`.slice(0, 191), awardedAt: award.awardedAt })) });
+      await tx.housePointLedger.createMany({ data: students.map(child => ({ studentId: child.id, houseId: child.houseMembership!.houseId, sourceType, sourceId: award.id, points: childShares.get(child.id) ?? 0, reason: `${award.title}: ${award.evidence || "Weekly recognition"}`.slice(0, 191), awardedAt: award.awardedAt })) });
     }
-    const recipientList = parent ? [{ userId: parent.userId, email: parent.user.email, name: award.recipientName || parent.user.firstName }]
-      : students.flatMap(child => [{ userId: child.userId, email: child.user.email, name: child.displayName || child.user.firstName }, ...child.parents.map(link => ({ userId: link.parent.userId, email: link.parent.user.email, name: link.parent.user.firstName }))]);
-    const recipients = [...new Map(recipientList.map(recipient => [recipient.userId, recipient])).values()];
+    const recipientList = parent ? [{ userId: parent.userId, email: parent.user.email, name: award.recipientName || parent.user.firstName, pointsBonus: 150 }]
+      : students.flatMap(child => {
+        const pointsBonus = childShares.get(child.id) ?? 0;
+        return [{ userId: child.userId, email: child.user.email, name: child.displayName || child.user.firstName, pointsBonus }, ...child.parents.map(link => ({ userId: link.parent.userId, email: link.parent.user.email, name: link.parent.user.firstName, pointsBonus }))];
+      });
+    const recipientMap = new Map<string, (typeof recipientList)[number]>();
+    for (const recipient of recipientList) {
+      const existing = recipientMap.get(recipient.userId);
+      recipientMap.set(recipient.userId, existing ? { ...existing, pointsBonus: existing.pointsBonus + recipient.pointsBonus } : recipient);
+    }
+    const recipients = [...recipientMap.values()];
     if (changed && recipients.length) await tx.notification.createMany({ data: recipients.map(recipient => ({ userId: recipient.userId, title: `${award.title} certificate published!`, body: award.evidence || award.description, href })) });
     return { changed, award, recipients, href };
   });
   if (input.isPublic && result.changed) await Promise.allSettled(result.recipients.filter(recipient => !recipient.email.toLowerCase().endsWith("@genmumin.local")).map(recipient => input.parent
     ? sendParentRecognitionEmail({ toEmail: recipient.email, recipientName: recipient.name, badgeTitle: result.award.title, evidence: result.award.evidence || result.award.description, certificatePath: result.href })
-    : sendRecognitionEarnedEmail({ toEmail: recipient.email, recipientName: recipient.name, studentName: result.award.recipientName || result.recipients[0]?.name || "Student", badgeTitle: result.award.title, evidence: result.award.evidence || result.award.description, awardKind: "certificate", pointsBonus: "secondStudentId" in result.award && result.award.secondStudentId ? 75 : 150, rewardsPath: result.href })));
+    : sendRecognitionEarnedEmail({ toEmail: recipient.email, recipientName: recipient.name, studentName: result.award.recipientName || result.recipients[0]?.name || "Student", badgeTitle: result.award.title, evidence: result.award.evidence || result.award.description, awardKind: "certificate", pointsBonus: recipient.pointsBonus, rewardsPath: result.href })));
   return result.award;
 }
 

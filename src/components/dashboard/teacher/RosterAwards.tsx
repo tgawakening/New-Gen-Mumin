@@ -11,10 +11,10 @@ export async function RosterAwards({ students, filters }: { students: Array<{ id
   const selected = students.find(({ id }) => id === filters.awardStudent);
   const kind = filters.awardKind === "badge" || filters.awardKind === "certificate" ? filters.awardKind : "all";
   const active = { isPublic: true, revokedAt: null } as const;
-  const where = { ...active, OR: [{ studentId: { in: selected ? [selected.id] : ids } }, { secondStudentId: { in: selected ? [selected.id] : ids } }], ...(kind === "certificate" ? { badgeKey: "MUMIN_OF_WEEK" } : kind === "badge" ? { badgeKey: { not: "MUMIN_OF_WEEK" } } : {}), ...(filters.award ? { id: filters.award } : {}) };
+  const where = { ...active, OR: [{ studentId: { in: selected ? [selected.id] : ids } }, { secondStudentId: { in: selected ? [selected.id] : ids } }, { additionalRecipients: { some: { studentId: { in: selected ? [selected.id] : ids } } } }], ...(kind === "certificate" ? { badgeKey: "MUMIN_OF_WEEK" } : kind === "badge" ? { badgeKey: { not: "MUMIN_OF_WEEK" } } : {}), ...(filters.award ? { id: filters.award } : {}) };
   const [count, grouped] = await Promise.all([
     db.recognitionAward.count({ where }),
-    ids.length ? db.recognitionAward.groupBy({ by: ["studentId", "secondStudentId", "badgeKey"], where: { ...active, OR: [{ studentId: { in: ids } }, { secondStudentId: { in: ids } }] }, _count: { _all: true } }) : [],
+    ids.length ? db.recognitionAward.findMany({ where: { ...active, OR: [{ studentId: { in: ids } }, { secondStudentId: { in: ids } }, { additionalRecipients: { some: { studentId: { in: ids } } } }] }, select: { studentId: true, secondStudentId: true, badgeKey: true, additionalRecipients: { select: { studentId: true } } } }) : [],
   ]);
   const pages = Math.max(1, Math.ceil(count / 10));
   const page = Math.min(pageNumber(filters.awardPage), pages);
@@ -35,9 +35,9 @@ export async function RosterAwards({ students, filters }: { students: Array<{ id
     <div><p className="text-xs font-bold uppercase tracking-widest text-[#aa6822]">Celebrate your students</p><h2 className="mt-2 text-2xl font-bold text-[#22304a]">Roster badges & certificates</h2><p className="mt-2 text-sm leading-6 text-[#617184]">Automatic badges and awards from any teacher appear here. Discuss the achievement in class and encourage the effort behind it.</p></div>
     <details className="rounded-2xl border border-[#eadfce] p-4" open><summary className="cursor-pointer font-bold text-[#22304a]">Your students ({students.length})</summary>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2">{students.slice((rosterPage - 1) * 10, rosterPage * 10).map((student) => {
-        const totals = grouped.filter((row) => row.studentId === student.id || row.secondStudentId === student.id);
-        const certificates = totals.filter((row) => row.badgeKey === "MUMIN_OF_WEEK").reduce((sum, row) => sum + row._count._all, 0);
-        const badges = totals.filter((row) => row.badgeKey !== "MUMIN_OF_WEEK").reduce((sum, row) => sum + row._count._all, 0);
+        const totals = grouped.filter((row) => row.studentId === student.id || row.secondStudentId === student.id || row.additionalRecipients.some(recipient => recipient.studentId === student.id));
+        const certificates = totals.filter((row) => row.badgeKey === "MUMIN_OF_WEEK").length;
+        const badges = totals.filter((row) => row.badgeKey !== "MUMIN_OF_WEEK").length;
         return <li key={student.id}><Link href={href({ awardStudent: student.id, awardPage: null, award: null })} className={`block min-h-11 rounded-xl border p-3 text-sm ${selected?.id === student.id ? "border-[#d5af5b] bg-[#fff8e8]" : "border-[#e4e9ed] bg-[#f8fafc]"}`}><span className="font-bold text-[#22304a]">{student.name}</span><span className="mt-1 block text-xs text-[#617184]">{badges} badges · {certificates} certificates · View achievements</span></Link></li>;
       })}</ul>
       {!students.length ? <p className="mt-3 text-sm text-[#617184]">No students are currently in your roster.</p> : null}

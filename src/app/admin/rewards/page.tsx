@@ -110,7 +110,7 @@ export default async function Page({ searchParams }: Props) {
     const admin = await getCurrentSession();
     if (!admin || admin.user.role !== "ADMIN") redirect("/admin");
     const id = String(formData.get("awardId") || "");
-    const award = await db.recognitionAward.findUnique({ where: { id } });
+    const award = await db.recognitionAward.findUnique({ where: { id }, include: { additionalRecipients: true } });
     if (!award) redirect(go("Recognition not found.", "error"));
     if (award.revokedAt) redirect(go("Recognition was already revoked.", "error"));
     await db.$transaction(async (tx) => {
@@ -118,9 +118,9 @@ export default async function Page({ searchParams }: Props) {
       const original = await tx.housePointLedger.findFirst({ where: { studentId: award.studentId, sourceId: id, sourceType: "RECOGNITION_" + award.badgeKey } });
       const reversed = await tx.housePointLedger.findFirst({ where: { studentId: award.studentId, sourceId: id, sourceType: "RECOGNITION_REVERSAL" } });
       if (original && !reversed && original.points > 0) await tx.housePointLedger.create({ data: { houseId: original.houseId, studentId: original.studentId, points: -original.points, reason: "Revoked: " + award.title, sourceType: "RECOGNITION_REVERSAL", sourceId: id } });
-      if (award.secondStudentId) {
-        const originalShare = await tx.housePointLedger.findFirst({ where: { studentId: award.secondStudentId, sourceId: id, sourceType: "RECOGNITION_MUMIN_OF_WEEK" } });
-        const reversedShare = await tx.housePointLedger.findFirst({ where: { studentId: award.secondStudentId, sourceId: id, sourceType: "RECOGNITION_REVERSAL" } });
+      for (const recipientId of [...(award.secondStudentId ? [award.secondStudentId] : []), ...award.additionalRecipients.map(recipient => recipient.studentId)]) {
+        const originalShare = await tx.housePointLedger.findFirst({ where: { studentId: recipientId, sourceId: id, sourceType: "RECOGNITION_MUMIN_OF_WEEK" } });
+        const reversedShare = await tx.housePointLedger.findFirst({ where: { studentId: recipientId, sourceId: id, sourceType: "RECOGNITION_REVERSAL" } });
         if (originalShare && !reversedShare && originalShare.points > 0) await tx.housePointLedger.create({ data: { houseId: originalShare.houseId, studentId: originalShare.studentId, points: -originalShare.points, reason: "Revoked: " + award.title, sourceType: "RECOGNITION_REVERSAL", sourceId: id } });
       }
       if (award.beneficiaryStudentId) {

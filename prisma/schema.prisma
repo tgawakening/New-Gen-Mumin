@@ -99,6 +99,7 @@ model StudentProfile {
   housePointLedger        HousePointLedger[]
   recognitionAwards      RecognitionAward[] @relation("PrimaryRecognitionRecipient")
   sharedRecognitionAwards RecognitionAward[] @relation("SecondaryRecognitionRecipient")
+  groupRecognitionRecipients RecognitionAwardRecipient[]
   journalEntries          JournalEntry[]
   missionAttempts         MissionAttempt[]
   parents                 ParentStudent[]
@@ -1202,10 +1203,23 @@ model RecognitionAward {
   student         StudentProfile @relation("PrimaryRecognitionRecipient", fields: [studentId], references: [id], onDelete: Cascade)
   secondStudent   StudentProfile? @relation("SecondaryRecognitionRecipient", fields: [secondStudentId], references: [id], onDelete: Restrict)
 
+  additionalRecipients RecognitionAwardRecipient[]
+
   @@index([secondStudentId])
   @@unique([studentId, badgeKey, sourceType, sourceId], map: "RecognitionAward_student_badge_source_key")
   @@index([studentId, awardedAt])
   @@index([featuredWeek, isPublic])
+}
+
+// Additional children beyond the legacy primary/secondary certificate recipients.
+model RecognitionAwardRecipient {
+  awardId String
+  studentId String
+  award RecognitionAward @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@id([awardId, studentId])
+  @@index([studentId])
 }
 
 model ParentRecognitionAward {
