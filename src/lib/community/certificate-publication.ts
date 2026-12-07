@@ -1,3 +1,4 @@
+import { canonicalQabilaName } from "./qabilas";
 import "server-only";
 import { getWeeklyCertificateParents } from "@/lib/teacher/weekly-certificate-parents";
 import { db } from "@/lib/db";
@@ -42,7 +43,7 @@ export async function setCertificatePublication(input: { userId: string; awardId
     const childShares = new Map(mumCertificateShares(students.map(student => ({ studentId: student.id, student }))).map(share => [share.studentId, share.points]));
     if (input.parent && award.badgeKey === "MUM_OF_WEEK") {
       const shares = mumCertificateShares(links);
-      if (!shares.length) throw new Error("Assign at least one linked child to a Qabila before publishing this Mum certificate.");
+      if (!family || !links.length || links.length !== family.children.length || links.some(link => !canonicalQabilaName(link.student.houseMembership?.qabilaGroup))) throw new Error("Assign every linked child to a Qabila before publishing this Mum certificate. Its 150 points cannot be shared yet.");
       await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
       await tx.housePointLedger.createMany({ data: shares.filter(share => share.points > 0).map(share => ({ ...share,
         id: `mum-share-${award.id}-${share.studentId}`, sourceType, sourceId: award.id,
@@ -50,7 +51,7 @@ export async function setCertificatePublication(input: { userId: string; awardId
       })) });
       await tx.parentRecognitionAward.update({ where: { id: award.id }, data: { pointsStudentId: null } });
     } else if (!input.parent) {
-      if (extraStudents.length !== extraIds.length || !student || ("secondStudentId" in award && award.secondStudentId && !secondStudent) || students.some(child => !child.houseMembership?.qabilaGroup)) throw new Error("Assign every recipient to a Qabila before publishing this weekly certificate. Its 150 points cannot be credited yet.");
+      if (extraStudents.length !== extraIds.length || !student || ("secondStudentId" in award && award.secondStudentId && !secondStudent) || students.some(child => !canonicalQabilaName(child.houseMembership?.qabilaGroup))) throw new Error("Assign every recipient to a Qabila before publishing this weekly certificate. Its 150 points cannot be credited yet.");
       // Replace all shares under the award lock, so retries and hiding stay safe.
       await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
       await tx.housePointLedger.createMany({ data: students.map(child => ({ studentId: child.id, houseId: child.houseMembership!.houseId, sourceType, sourceId: award.id, points: childShares.get(child.id) ?? 0, reason: `${award.title}: ${award.evidence || "Weekly recognition"}`.slice(0, 191), awardedAt: award.awardedAt })) });

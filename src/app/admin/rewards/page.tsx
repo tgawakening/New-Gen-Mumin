@@ -1,3 +1,4 @@
+import { readPointPeriodTotals } from "@/lib/community/point-period-totals";
 import { AdminBadgePreview } from "@/components/badges/AdminBadgePreview";
 import Image from "next/image";
 import Link from "next/link";
@@ -47,13 +48,15 @@ export default async function Page({ searchParams }: Props) {
     await db.houseUnlock.createMany({ data: missingUnlocks, skipDuplicates: true });
   }
 
-  const [studentPointTotals, memberships, recentLedger, awards, unlocks, rewardNotifications] = await Promise.all([
+  const [studentPointTotals, memberships, recentLedger, awards, unlocks, rewardNotifications, weeklyTotals, dailyTotals] = await Promise.all([
     db.housePointLedger.groupBy({ by: ["studentId"], _sum: { points: true } }),
     getAdminQabilaMemberships(),
     db.housePointLedger.findMany({ orderBy: { awardedAt: "desc" }, take: 300, include: { student: { include: { user: true, houseMembership: true } } } }),
     db.recognitionAward.findMany({ orderBy: { awardedAt: "desc" }, take: 150, include: { student: { include: { user: true, houseMembership: { include: { house: true } } } } } }),
     db.houseUnlock.findMany({ orderBy: [{ claimedAt: "asc" }, { unlockedAt: "desc" }], include: { house: true } }),
     db.notification.findMany({ where: { userId: session.user.id, readAt: null, href: { startsWith: "/admin/rewards" } }, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, title: true, body: true, href: true } }),
+    readPointPeriodTotals(weekStart, now),
+    readPointPeriodTotals(dayStart, now),
   ]);
 
   const memberGroups = groupQabilaMembers(memberships);
@@ -79,8 +82,8 @@ export default async function Page({ searchParams }: Props) {
       name: qabila,
       profile: qabilaProfile(qabila)!,
       points: qabilaTotals.get(qabila) ?? 0,
-      weeklyGrowth: activity.filter((entry) => entry.awardedAt >= weekStart).reduce((sum, entry) => sum + entry.points, 0),
-      activityToday: activity.filter((entry) => entry.awardedAt >= dayStart).length,
+      weeklyGrowth: weeklyTotals.filter(entry => membershipByStudent.get(entry.studentId) === qabila).reduce((sum, entry) => sum + entry.points, 0),
+      activityToday: dailyTotals.filter(entry => membershipByStudent.get(entry.studentId) === qabila).reduce((sum, entry) => sum + entry.entries, 0),
       badges: qabilaAwards.filter((award) => !award.revokedAt).length,
       members: memberships.filter((membership) => canonicalQabilaName(membership.qabilaGroup) === qabila).length,
       unreadIds: unreadByQabila.get(qabila) ?? [],

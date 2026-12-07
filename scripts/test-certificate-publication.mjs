@@ -6,6 +6,8 @@ import ts from 'typescript';
 const sharesModule = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/mum-certificate-points.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:sharesModule});
 
+const qabilasModule = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/qabilas.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:qabilasModule});
 const permission = {};
 const permissionSource = fs.readFileSync('src/lib/teacher/recognition-permissions.ts', 'utf8');
 const teacherEmail = permissionSource.match(/new Set\(\["([^"]+)"/)[1];
@@ -32,7 +34,7 @@ function fixture({ parent = false, allowed = true, published = false, delegate =
   };
   db.$transaction = async fn => fn(db);
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, require: id => ({ 'server-only': {}, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, require: id => ({ 'server-only': {}, './qabilas': qabilasModule, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
   return { ...exports, db, award, student, actor: user, links, ledger, notices, emails, locks, input: { userId: 'teacher', awardId: 'award', parent, isPublic: true } };
 }
 
@@ -111,7 +113,7 @@ test('Mum shares retain 150 total with deterministic whole-point remainders and 
 test('joint weekly certificate gives 75 points to each child and notifies a shared parent once', async () => {
   const f = fixture();
   f.award.secondStudentId = 'sibling';
-  const sibling = { ...f.student, id: 'sibling', userId: 'sibling-user', displayName: 'Sibling', user: { email: 'sibling@example.com', firstName: 'Sibling' }, houseMembership: { houseId: 'other-house', qabilaGroup: 'Other Qabila' } };
+  const sibling = { ...f.student, id: 'sibling', userId: 'sibling-user', displayName: 'Sibling', user: { email: 'sibling@example.com', firstName: 'Sibling' }, houseMembership: { houseId: 'other-house', qabilaGroup: 'Qabila Banu Hashim' } };
   f.links.push({ studentId: 'sibling', student: sibling });
   await f.setCertificatePublication(f.input);
   assert.equal(f.ledger.size, 2);
@@ -187,4 +189,24 @@ test('missing or unassigned additional children prevent publication', async()=>{
  f.links.push({studentId:'child-2',student:{...f.student,id:'child-2',houseMembership:null}});
  await assert.rejects(f.setCertificatePublication(f.input),/Assign.*Qabila/);
  assert.equal(f.ledger.size,0); assert.equal(f.emails.length,0);
+});
+
+for (const parent of [false,true]) for (const mixed of [false,true]) test(`${parent?'Mum':'Mumin'} shares reach ${mixed?'mixed':'one'} Qabila and retain the original award date`,async()=>{
+ const f=fixture({parent}); f.award.featuredWeek='2026-09-28'; f.award.awardedAt=new Date('2026-10-29T10:00:00Z');
+ if(!parent){f.award.secondStudentId='child-1';f.award.additionalRecipients=[{studentId:'child-2'}];}
+ for(let i=1;i<3;i++)f.links.push({studentId:`child-${i}`,student:{...f.student,id:`child-${i}`,userId:`learner-${i}`,houseMembership:{houseId:mixed&&i===2?'other-house':'house',qabilaGroup:mixed&&i===2?'Qabila Banu Hashim':'Qabila Banu Asad'}}});
+ await f.setCertificatePublication(f.input);
+ const rows=[...f.ledger.values()];assert.equal(rows.length,3);assert.ok(rows.every(row=>row.points===50));
+ assert.ok(rows.every(row=>row.awardedAt.toISOString()==='2026-10-29T10:00:00.000Z'));
+ assert.equal(f.award.featuredWeek,'2026-09-28');
+ assert.equal(rows.filter(row=>row.houseId==='house').reduce((sum,row)=>sum+row.points,0),mixed?100:150);
+ assert.equal(rows.filter(row=>row.houseId==='other-house').reduce((sum,row)=>sum+row.points,0),mixed?50:0);
+});
+for(const parent of [false,true])test(`${parent?'Mum':'Mumin'} cannot omit an unassigned child or use an unknown Qabila`,async()=>{
+ for(const qabilaGroup of [null,'Not a Qabila']){
+  const f=fixture({parent});if(!parent)f.award.secondStudentId='child-1';
+  f.links.push({studentId:'child-1',student:{...f.student,id:'child-1',houseMembership:{houseId:'house',qabilaGroup}}});
+  await assert.rejects(f.setCertificatePublication(f.input),/Assign.*Qabila/);
+  assert.equal(f.ledger.size,0);assert.equal(f.emails.length,0);
+ }
 });
