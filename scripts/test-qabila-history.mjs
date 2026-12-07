@@ -59,7 +59,8 @@ function fixture() {
     },
   };
   const service = load("src/lib/community/qabila-history.ts", { "@prisma/client": { Prisma }, "@/lib/db": { db }, "./qabilas": qabilas, "./weekly-ledger-date": load("src/lib/community/weekly-ledger-date.ts", { "@prisma/client": { Prisma } }) });
-  return { service, sql, add, familyLinks, mumAwards, membershipQuery: () => membershipQuery, close: () => sql.close() };
+  const period = load("src/lib/community/point-period-totals.ts", {"@prisma/client":{Prisma},"@/lib/db":{db},"./weekly-ledger-date":load("src/lib/community/weekly-ledger-date.ts",{"@prisma/client":{Prisma}})});
+  return { service, period, sql, add, familyLinks, mumAwards, membershipQuery: () => membershipQuery, close: () => sql.close() };
 }
 test("history totals reconcile with full quiz scores, prayers, attendance, bonuses and negative adjustments", async () => {
   const f = fixture(); try {
@@ -349,4 +350,24 @@ test("recent leaderboard selects by award week before its bounded window", async
   assert.equal(events[0].awardedAt.toISOString(),'2026-10-28T11:00:00.000Z');
   assert.equal((await service.getRecentHousePointEvents('house',2,'group'))[0].studentId,'c');
  } finally { f.close(); }
+});
+
+test('period totals use award weeks, not upload dates, while preserving all-time credits and snapshot security',async()=>{
+ const f=fixture();try{
+  f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run('old','2026-09-28');
+  f.add('old-credit',150,'RECOGNITION_MUMIN_OF_WEEK','old','a','2026-10-29T10:00:00.000Z');
+  f.sql.prepare('INSERT INTO ParentRecognitionAward VALUES(?,?)').run('mum-current','2026-10-26');
+  f.add('mum-current',150,'PARENT_RECOGNITION_MUM_OF_WEEK','mum-current');
+  f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run('group-current','2026-10-26');
+  for(const id of ['a','b','c'])f.add(`group-${id}`,50,'RECOGNITION_MUMIN_OF_WEEK','group-current',id);
+  f.add('negative',-10,'TEACHER_MANUAL_REVERSAL');
+  const sum=rows=>rows.reduce((total,row)=>total+row.points,0);
+  const since=new Date('2026-10-22T12:00:00Z');
+  assert.equal(sum(await f.period.readPointPeriodTotals(since,asOf)),370);
+  assert.equal(f.sql.prepare('SELECT SUM(points) n FROM HousePointLedger').get().n,520);
+  f.sql.prepare('INSERT INTO RecognitionAward VALUES(?,?)').run('future-post','2026-10-26');
+  f.add('future-post',150,'RECOGNITION_MUMIN_OF_WEEK','future-post','a','2026-10-30T10:00:00.000Z');
+  assert.equal(sum(await f.period.readPointPeriodTotals(since,asOf)),370);
+  assert.equal(sum(await f.period.readPointPeriodTotals(new Date('2026-09-20T00:00:00Z'),new Date('2026-10-05T00:00:00Z'))),0);
+ }finally{f.close();}
 });

@@ -1,3 +1,4 @@
+import { readPointPeriodTotals } from "@/lib/community/point-period-totals";
 import "server-only";
 
 import Image from "next/image";
@@ -18,7 +19,7 @@ async function renderQabilaLeaderboard({ audience }: { audience: "parent" | "tea
   const session = await getCurrentSession();
   const [totals, weeklyTotals, memberships, children, supervised] = await Promise.all([
     db.housePointLedger.groupBy({ by: ["studentId"], where: { awardedAt: { lte: asOf } }, _sum: { points: true } }),
-    db.housePointLedger.groupBy({ by: ["studentId"], where: { awardedAt: { gte: since, lte: asOf } }, _sum: { points: true } }),
+    readPointPeriodTotals(since, asOf),
     db.houseMembership.findMany({ where: { qabilaGroup: { not: null } }, select: { studentId: true, qabilaGroup: true, student: { select: { displayName: true, user: { select: { firstName: true, lastName: true } } } } } }),
     session?.user.role === "PARENT" ? db.parentStudent.findMany({ where: { parent: { userId: session.user.id } }, select: { studentId: true } }) : Promise.resolve([]),
     session?.user.role === "TEACHER" ? db.communityRoomSupervisor.findMany({ where: { userId: session.user.id }, select: { room: { select: { title: true } } } }) : Promise.resolve([]),
@@ -31,7 +32,7 @@ async function renderQabilaLeaderboard({ audience }: { audience: "parent" | "tea
   const scores = new Map(QABILA_NAMES.map((name) => [name, 0]));
   for (const row of totals) { const name = qabilaByStudent.get(row.studentId); if (name) scores.set(name, (scores.get(name) ?? 0) + (row._sum.points ?? 0)); }
   const weeklyScores = new Map(QABILA_NAMES.map(name => [name, 0]));
-  for (const row of weeklyTotals) { const name = qabilaByStudent.get(row.studentId); if (name) weeklyScores.set(name, (weeklyScores.get(name) ?? 0) + (row._sum.points ?? 0)); }
+  for (const row of weeklyTotals) { const name = qabilaByStudent.get(row.studentId); if (name) weeklyScores.set(name, (weeklyScores.get(name) ?? 0) + row.points); }
   const rows = (await Promise.all(QABILA_NAMES.map(async (name) => {
     const members = memberships.filter(item => canonicalQabilaName(item.qabilaGroup) === name);
     const learners = members.map(m => ({ id: m.studentId, name: m.student.displayName || `${m.student.user.firstName} ${m.student.user.lastName ?? ""}`.trim() }));
