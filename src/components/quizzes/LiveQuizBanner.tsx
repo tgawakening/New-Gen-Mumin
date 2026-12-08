@@ -1,4 +1,5 @@
 'use client';
+import { quizRequestTimeout } from "@/lib/quizzes/request-timeout";
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
@@ -36,12 +37,12 @@ export function LiveQuizBanner({ role }: { role: 'parent' | 'student' }) {
 export function StartLiveQuizButton({ quizId, published }: { quizId: string; published: boolean }) {
  const [pending, setPending] = useState(false), [error, setError] = useState(''); const lock = useRef(false);
  async function start() {
-  if (lock.current) return; lock.current = true; setPending(true); setError('');
+  if (lock.current) return; lock.current = true; setPending(true); setError(''); const requestTimeout = quizRequestTimeout(30000);
   try {
-   const response = await fetch('/api/quizzes/live/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quizId }), signal: AbortSignal.timeout(30000) });
+   const response = await fetch('/api/quizzes/live/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quizId }), signal: requestTimeout.signal });
    const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Unable to open lobby. Please retry.');
    window.location.assign(`/teacher/quizzes/live/${data.sessionId}`);
-  } catch (error) { setError(error instanceof Error ? error.message : 'Please retry.'); lock.current = false; setPending(false); }
+  } catch (error) { setError(error instanceof Error ? error.message : 'Please retry.'); lock.current = false; setPending(false); } finally { requestTimeout.cancel(); }
  }
  return <div><button disabled={pending || !published} onClick={start} className="rounded-full bg-[#2f6b4b] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{pending ? 'Opening lobby...' : published ? 'Start live' : 'Publish to start live'}</button>{error && <p role="alert" className="max-w-sm text-sm text-red-700">{error}</p>}</div>;
 }

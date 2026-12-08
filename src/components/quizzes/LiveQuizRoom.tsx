@@ -1,4 +1,5 @@
 'use client';
+import { quizRequestTimeout } from "@/lib/quizzes/request-timeout";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { LiveQuizState, QuizAnswerView } from '@/lib/quizzes/protocol';
@@ -37,9 +38,9 @@ export function LiveQuizRoom({ sessionId, role, child }: { sessionId: string; ro
   return () => { stopped = true; mounted.current = false; clearTimeout(timer); controller?.abort(); document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); };
  }, [accept, child, endpoint]);
  const send = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
-  if (mutation.current) return; mutation.current = true; generation.current++; setPending(action); setError('');
+  if (mutation.current) return; mutation.current = true; generation.current++; setPending(action); setError(''); const requestTimeout = quizRequestTimeout(20000);
   try {
-   const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, studentId: child || latest.current?.learner?.id, round: latest.current?.round, ...extra }), signal: AbortSignal.timeout(20000) });
+   const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, studentId: child || latest.current?.learner?.id, round: latest.current?.round, ...extra }), signal: requestTimeout.signal });
    const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Unable to save. Please retry.');
    if (!mounted.current) return;
    if (action === 'join') { setJoined(true); try { sessionStorage.setItem(quizVisitKey(sessionId, data.studentId), '1'); } catch {} }
@@ -49,11 +50,11 @@ export function LiveQuizRoom({ sessionId, role, child }: { sessionId: string; ro
    }
    if (data.nextSessionId) window.location.assign(`/teacher/quizzes/live/${data.nextSessionId}`);
   } catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : 'Please retry.'); }
-  finally { mutation.current = false; if (mounted.current) { setPending(''); refresh.current(); } }
+  finally { requestTimeout.cancel(); mutation.current = false; if (mounted.current) { setPending(''); refresh.current(); } }
  }, [child, endpoint, sessionId]);
  useEffect(() => { if (teacher || !state?.learner || autoJoined.current || state.status === 'ENDED') return; autoJoined.current = true; void send('join'); }, [teacher, state?.learner, state?.status, send]);
  useEffect(() => { if (!teacher || state?.status === 'ENDED') return; let busy = false;
-  const beat = async () => { if (busy || mutation.current) return; busy = true; try { await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'heartbeat' }), signal: AbortSignal.timeout(12000) }); } catch {} finally { busy = false; } };
+  const beat = async () => { if (busy || mutation.current) return; busy = true; const heartbeatTimeout = quizRequestTimeout(12000); try { await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'heartbeat' }), signal: heartbeatTimeout.signal }); } catch {} finally { heartbeatTimeout.cancel(); busy = false; } };
   void beat(); const timer = setInterval(beat, 15000); return () => clearInterval(timer);
  }, [teacher, endpoint, state?.status]);
  useEffect(() => { const timer = setInterval(() => setTick(t => t + 1), 500); return () => clearInterval(timer); }, []);

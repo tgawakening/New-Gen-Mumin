@@ -1,4 +1,5 @@
 'use client';
+import { quizRequestTimeout } from "@/lib/quizzes/request-timeout";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Clock, RotateCcw, Trophy, CheckCircle2, XCircle } from 'lucide-react';
 import type { PracticeView } from '@/lib/quizzes/practice-protocol';
@@ -6,10 +7,13 @@ import { QuizQuestionImage } from './QuizQuestionImage';
 type Entry = { id:string; title:string; attempts:Array<{ id:string; score:number; correctCount:number; questionCount:number; finishedAt:string|null; startedAt:string }> };
 const button = 'rounded-full bg-[#22304a] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50';
 async function request(url:string, body?:unknown) {
- const response = await fetch(url,{ method:body ? 'POST':'GET', cache:'no-store', headers:body ? {'Content-Type':'application/json'}:undefined, body:body ? JSON.stringify(body):undefined, signal:AbortSignal.timeout(20000) });
+ const timeout = quizRequestTimeout(20000);
+ try {
+ const response = await fetch(url,{ method:body ? 'POST':'GET', cache:'no-store', headers:body ? {'Content-Type':'application/json'}:undefined, body:body ? JSON.stringify(body):undefined, signal:timeout.signal });
  const data = await response.json();
  if (!response.ok) throw Error(data.error || 'Please try again.');
  return data;
+ } finally { timeout.cancel(); }
 }
 export function QuizPracticeHub({ studentId }: { studentId:string }) {
  const [library,setLibrary] = useState<Entry[]|null>(null), [round,setRound] = useState<PracticeView|null>(null);

@@ -1,3 +1,4 @@
+import { familyLearnerAccess } from "@/lib/auth/family-learner-access";
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { db } from '@/lib/db';
@@ -25,7 +26,7 @@ const activeCache = shortCache(700, async () => db.quizLiveSession.findMany({ wh
 function invalidate(id: string) { sessionCache.clear(id); activeCache.clear('active'); }
 export async function ownedQuizLearners(user: SessionUser) {
  if (!['PARENT', 'STUDENT'].includes(user.role)) throw new QuizError('Please sign in as a parent or student.', 403);
- return db.studentProfile.findMany({ where: user.role === 'STUDENT' ? { userId: user.id, user: { status: 'ACTIVE' } } : { parents: { some: { parent: { userId: user.id } } }, user: { status: 'ACTIVE' } }, select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } } });
+ return db.studentProfile.findMany({ where: familyLearnerAccess(user), select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } } });
 }
 export async function quizLobbyList(user: SessionUser): Promise<QuizLobby[]> {
  if (!['PARENT', 'STUDENT'].includes(user.role)) throw new QuizError('Unauthorized', 403);
@@ -76,7 +77,7 @@ async function context(sessionId: string, user: SessionUser, studentId?: string)
  }
  if (!quiz.isPublished || !['PARENT','STUDENT'].includes(user.role)) throw new QuizError('This quiz is not available.', 403);
  if (user.role === 'PARENT' && !studentId) throw new QuizError('Choose the child taking this quiz before continuing.', 400);
- const seat = await db.quizLiveSeat.findFirst({ where: { sessionId, ...(studentId ? { studentId } : {}), student: { ...(user.role === 'STUDENT' ? { userId: user.id } : { parents: { some: { parent: { userId: user.id } } } }), user: { status: 'ACTIVE' }, enrollments: { some: { programId: quiz.programId, status: { in: [...activeEnrollments] } } } } }, include: { student: { select: { id: true, displayName: true, user: { select: { firstName: true, avatarUrl: true } } } } } });
+ const seat = await db.quizLiveSeat.findFirst({ where: { sessionId, ...(studentId ? { studentId } : {}), student: { ...familyLearnerAccess(user), enrollments: { some: { programId: quiz.programId, status: { in: [...activeEnrollments] } } } } }, include: { student: { select: { id: true, displayName: true, user: { select: { firstName: true, avatarUrl: true } } } } } });
  if (!seat) throw new QuizError('This learner is not on the roster for this live quiz.', 403);
  return { session, quiz, seat };
 }
