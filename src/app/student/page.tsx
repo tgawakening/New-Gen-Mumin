@@ -1,3 +1,4 @@
+import { loadStudentHomeExtras } from "@/lib/dashboard/student-home-extras";
 import { FeeFreeAccessNotice } from "@/components/dashboard/family/FeeFreeAccessNotice";
 import { weeklyRecognitionFilter } from "@/lib/community/recognition-week";
 import Image from "next/image";
@@ -102,28 +103,31 @@ export default async function StudentDashboardPage() {
 
   const child = dashboard.child;
   const programIds = [...new Set(child.courses.flatMap((course) => course.programIds))];
-  const [, notifications, activeLiveQuizzes, quest, community] = await Promise.all([
-    ensureStudentLiveClassReminders(session.user.id),
-    getUnreadNotifications(session.user.id, 3),
-    listStudentActiveLiveQuizzes(session.user.id),
-    getStudentQuestData(child.id, programIds),
-    getStudentCommunityData(session.user.id),
-  ]);
-  const latestChildAward = await db.recognitionAward.findFirst({ where: { OR: [{ studentId: child.id }, { secondStudentId: child.id }, { additionalRecipients: { some: { studentId: child.id } } }], ...weeklyRecognitionFilter("MUMIN_OF_WEEK") }, orderBy: { awardedAt: "desc" }, select: { certificateCode: true, title: true, evidence: true, student: { select: { registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { gender: true } } } } } });
+  const extras = await loadStudentHomeExtras({
+    reminders: () => ensureStudentLiveClassReminders(session.user.id),
+    notifications: () => getUnreadNotifications(session.user.id, 3),
+    quizzes: () => listStudentActiveLiveQuizzes(session.user.id),
+    quest: () => getStudentQuestData(child.id, programIds),
+    community: () => getStudentCommunityData(session.user.id),
+    recognition: () => db.recognitionAward.findFirst({ where: { OR: [{ studentId: child.id }, { secondStudentId: child.id }, { additionalRecipients: { some: { studentId: child.id } } }], ...weeklyRecognitionFilter("MUMIN_OF_WEEK") }, orderBy: { awardedAt: "desc" }, select: { certificateCode: true, title: true, evidence: true, student: { select: { registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { gender: true } } } } } }),
+  });
+  const { quest, community, recognition: latestChildAward } = extras;
+  const notifications = extras.notifications ?? [];
+  const activeLiveQuizzes = extras.quizzes ?? [];
   const nextClassRoom = child.nextClass
     ? child.courses.find((course) => course.title === child.nextClass?.title)?.roomAssignment ?? null
     : null;
   const stats = buildStudentQuestStats(child);  const qabilaRoom = community?.memberships.find((membership) => membership.room.type === "PROJECT_TEAM")?.room ?? null;
-  const qabila = qabilaProfile(quest.membership.qabilaGroup);
-  const qabilaName = qabila?.name ?? "Qabila assignment pending";
-  const teammates = qabila ? quest.teammates.filter((member) => member.id !== child.id && member.qabilaGroup === qabila.name) : [];
-  const dailyMission = buildDailyMission(child, quest.missions[0]);
+  const qabila = qabilaProfile(quest?.membership.qabilaGroup);
+  const qabilaName = qabila?.name ?? (quest ? "Qabila assignment pending" : "Qabila temporarily unavailable");
+  const teammates = qabila && quest ? quest.teammates.filter((member) => member.id !== child.id && member.qabilaGroup === qabila.name) : [];
+  const dailyMission = buildDailyMission(child, quest?.missions[0]);
   const projectTask = child.assignments[0] ?? null;
   const classCircle = nextClassRoom ?? child.courses[0]?.roomAssignment ?? null;
   const dashboardMetrics = [
         { label: "Quizzes completed", value: String(stats.quizAttempts), hint: "Actual submitted quiz attempts." },
     { label: "Work submitted", value: String(stats.submittedAssignments), hint: "Assignments submitted or reviewed." },
-    { label: "Qabila contribution", value: String(quest.studentTotal), hint: `${qabilaName} verified points.` },
+    { label: "Qabila contribution", value: quest ? String(quest.studentTotal) : "—", hint: `${qabilaName} verified points.` },
     { label: "Attendance", value: child.attendanceBreakdown.some((entry) => entry.label !== "Needs confirmation" && entry.value > 0) ? `${child.attendanceRate}%` : "Pending", hint: "Confirmed class attendance." },
   ];
   const badgeItems = child.badges.slice(0, 4).map((badge, index) => ({
@@ -171,7 +175,7 @@ export default async function StudentDashboardPage() {
           </div>
         </section>
       ) : null}
-      <StudentQuestHub
+      {quest ? <StudentQuestHub
         studentName={dashboard.studentName}
         roleLabel="Student Home"
         mission={dailyMission}
@@ -201,11 +205,11 @@ export default async function StudentDashboardPage() {
             sourceType: entry.sourceType,
           })),
         }}
-      />
+      /> : <section role="status" className="rounded-2xl border bg-white p-5"><h2 className="font-semibold">Your dashboard summary is temporarily unavailable</h2><p className="mt-2 text-sm">Your classes are still available below.</p><Link href="/student/schedule" className="mt-3 inline-block font-semibold underline">Open class timetable</Link></section>}
       <GrowthRecognitionGuide />
       <section id="qabila-team" className="scroll-mt-6 overflow-hidden rounded-[30px] border bg-white shadow-sm" style={{ borderColor: qabila?.color ?? "#d8e3ed" }}>
         <div className="flex flex-col gap-5 p-5 md:flex-row md:items-center md:justify-between">
-          <div className="flex min-w-0 items-center gap-4">{qabila ? <Image src={qabila.image} alt={`${qabila.name} Qabila`} width={80} height={80} className="h-20 w-20 shrink-0 rounded-[24px] object-cover shadow-sm"/> : <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[24px] bg-[#eef2f7] text-2xl">?</span>}<div><p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: qabila?.color ?? "#617184" }}>My Qabila</p><h2 className="mt-1 text-2xl font-semibold text-[#22304a]">{qabilaName}</h2><p className="mt-1 text-sm text-[#617184]">{qabila ? `${qabila.mentor} supervises this team. Your verified contribution is ${quest.studentTotal} points.` : "Your Qabila will appear here after assignment."}</p></div></div>
+          <div className="flex min-w-0 items-center gap-4">{qabila ? <Image src={qabila.image} alt={`${qabila.name} Qabila`} width={80} height={80} className="h-20 w-20 shrink-0 rounded-[24px] object-cover shadow-sm"/> : <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[24px] bg-[#eef2f7] text-2xl">?</span>}<div><p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: qabila?.color ?? "#617184" }}>My Qabila</p><h2 className="mt-1 text-2xl font-semibold text-[#22304a]">{qabilaName}</h2><p className="mt-1 text-sm text-[#617184]">{qabila ? `${qabila.mentor} supervises this team. Your verified contribution is ${quest?.studentTotal} points.` : "Your Qabila will appear here after assignment."}</p></div></div>
           {qabila ? <Link href="/student/community" className="shrink-0 rounded-full bg-[#22304a] px-5 py-3 text-sm font-semibold text-white">Open Qabila chat</Link> : null}
         </div>
         {qabilaRoom?.messages.length ? <div className="border-t border-[#eadfce] px-5 py-4"><div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm font-semibold text-[#22304a]">Recent Qabila messages</p><Link href="/student/community" className="text-xs font-semibold text-[#0f4d81]">Open conversation →</Link></div><div className="grid gap-2 sm:grid-cols-3">{qabilaRoom.messages.slice(0,3).map((message)=><div key={message.id} className="rounded-2xl bg-[#fbf6ef] px-3 py-3"><p className="text-xs font-semibold text-[#22304a]">{message.author.firstName}</p><p className="mt-1 line-clamp-2 text-xs leading-5 text-[#617184]">{message.body || "Voice message"}</p></div>)}</div></div> : <div className="border-t border-[#eadfce] px-5 py-4 text-sm text-[#617184]">No messages yet. <Link href="/student/community" className="font-semibold text-[#0f4d81]">Start the Qabila conversation →</Link></div>}
@@ -262,7 +266,7 @@ export default async function StudentDashboardPage() {
             </div>
             <div className="grid grid-cols-3 gap-2">
               {[
-                ["Missions", quest.missions.length],
+                ["Missions", quest?.missions.length ?? "—"],
                 ["Badges", stats.earnedBadges],
                 ["Courses", child.courses.length],
               ].map(([label, value]) => (

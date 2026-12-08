@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require=createRequire(import.meta.url);
 export function load(file,deps={}) { const exports={}; vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Date,URL,console,require:id=>id in deps?deps[id]:id==='server-only'?{}:require(id)});return exports; }
 const protocol=load('src/lib/quizzes/protocol.ts');
+const familyAccess=load('src/lib/auth/family-learner-access.ts');
 const round=new Date('2026-10-07T10:00:00.000Z');
 const live={id:'session',quizId:'quiz',teacherUserId:'teacher',status:'LIVE',currentQuestionId:'q1',currentQuestionStartedAt:round};
 const quiz={id:'quiz',programId:'arabic',title:'Test quiz',isPublished:true,meta:{responseWindowSeconds:60},questions:[{id:'q1',prompt:'Choose A',type:'MCQ',points:5,meta:{choices:['A','B']},answerKey:{answer:'A'}},{id:'q2',prompt:'Choose B',type:'MCQ',points:5,meta:{choices:['A','B']},answerKey:{answer:'B'}}]};
@@ -17,13 +18,13 @@ function fixture({allowed=true,status='LIVE'}={}) {
  const db={
   quizLiveSession:{findUnique:async()=>({...session}),findMany:async()=>[{...session}],updateMany:async({where,data})=>{if(where.currentQuestionStartedAt!==undefined && +where.currentQuestionStartedAt!==+session.currentQuestionStartedAt)return{count:0};Object.assign(session,data);return{count:1};}},
   quiz:{findUnique:async()=>quiz,findMany:async()=>[quiz]},studentProfile:{findMany:async()=>[learner]},enrollment:{findMany:async()=>[{studentId:'child',programId:'arabic'}]},
-  quizLiveSeat:{findFirst:async({where})=>{assert.equal(where.student.parents.some.parent.userId,'parent');assert.equal(where.student.enrollments.some.programId,'arabic');return allowed&&(!where.studentId||where.studentId==='child')?seat:null;},findMany:async()=>allowed?[seat]:[],update:async()=>seat},
+  quizLiveSeat:{findFirst:async({where})=>{assert.equal(where.student.OR[0].parents.some.parent.userId,'parent');assert.equal(where.student.enrollments.some.programId,'arabic');return allowed&&(!where.studentId||where.studentId==='child')?seat:null;},findMany:async()=>allowed?[seat]:[],update:async()=>seat},
   houseMembership:{findUnique:async()=>({houseId:'house'})},housePointLedger:{create:async({data})=>ledgers.push(data)},
   quizLiveResponse:{findMany:async()=>responses,findUnique:async({where})=>responses.find(r=>r.questionId===where.sessionId_questionId_studentId.questionId)||null},
   $executeRaw:async(strings,...args)=>{const [id,questionId,studentId,answer,isCorrect,earnedPoints,housePointsAwarded,answeredAt,sessionId,currentQuestionId,currentRound]=args;if(sessionId!==session.id||session.status!=='LIVE'||session.currentQuestionId!==currentQuestionId||+session.currentQuestionStartedAt!==+currentRound)return 0;if(responses.some(r=>r.questionId===questionId))throw Object.assign(new Error('duplicate'),{code:'P2010'});responses.push({id,questionId,studentId,answer:JSON.parse(answer),isCorrect,earnedPoints,housePointsAwarded,answeredAt});return 1;},
  };
  db.$transaction=async fn=>fn(db);
- const service=load('src/lib/quizzes/runtime.ts',{'@/lib/db':{db},'@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>{rosterReads++;throw Error('Roster should not load during polling');}},'@/lib/community/house-points':{ensureStudentHouseMembership:async()=>{}},'@/lib/quizzes/avatars':{QUIZ_AVATARS:[]},'./protocol':protocol});
+ const service=load('src/lib/quizzes/runtime.ts',{'@/lib/db':{db},'@/lib/auth/family-learner-access':familyAccess,'@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>{rosterReads++;throw Error('Roster should not load during polling');}},'@/lib/community/house-points':{ensureStudentHouseMembership:async()=>{}},'@/lib/quizzes/avatars':{QUIZ_AVATARS:[]},'./protocol':protocol});
  return {service,session,db,responses,ledgers,rosterReads:()=>rosterReads};
 }
 const parent={id:'parent',role:'PARENT'},teacher={id:'teacher',role:'TEACHER'};
