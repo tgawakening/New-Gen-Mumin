@@ -44,7 +44,7 @@ test('app updates offer a reload without interrupting existing work',()=>{
 
 test('slow live-class refreshes do not overlap while a transition is pending',()=>{
  let tick,refreshes=0;
- const {LiveClassUpdates}=load('src/components/dashboard/family/LiveClassCountdown.tsx',{'react':{...React,useEffect:fn=>fn(),useRef:()=>({current:false}),useTransition:()=>[false,fn=>fn()],useCallback:fn=>fn},'next/link':Link,'./FamilyNavigation':{FamilyPortalLink:Link,useFamilyNavigationPending:()=>false},'next/navigation':{useRouter:()=>({refresh:()=>{refreshes++;}})}},{window:{setInterval:fn=>{tick=fn;return 1;},clearInterval(){}},document:{hidden:false},navigator:{onLine:true}});
+ const {LiveClassUpdates}=load('src/components/dashboard/family/LiveClassCountdown.tsx',{'react':{...React,useEffect:fn=>fn(),useRef:()=>({current:false}),useTransition:()=>[false,fn=>fn()],useCallback:fn=>fn},'next/link':Link,'./FamilyNavigation':{FamilyPortalLink:Link,useFamilyNavigationPending:()=>false},'next/navigation':{useRouter:()=>({refresh:()=>{refreshes++;}})}},{window:{addEventListener(){},removeEventListener(){},setInterval:fn=>{tick=fn;return 1;},clearInterval(){}},document:{hidden:false,addEventListener(){},removeEventListener(){}},navigator:{onLine:true}});
  LiveClassUpdates({enabled:true});tick();tick();assert.equal(refreshes,1);
 });
 
@@ -71,6 +71,6 @@ test('notification dates render identically across server and parent device time
 
 test('automatic class refresh pauses while a parent is opening another section',()=>{
  let tick,refreshes=0;
- const {LiveClassUpdates}=load('src/components/dashboard/family/LiveClassCountdown.tsx',{'next/link':Link,'./FamilyNavigation':{useFamilyNavigationPending:()=>true},'next/navigation':{useRouter:()=>({refresh:()=>refreshes++})},react:{...React,useRef:()=>({current:false}),useCallback:fn=>fn,useEffect:fn=>fn(),useTransition:()=>[false,fn=>fn()]}},{window:{setInterval:fn=>{tick=fn;return 1},clearInterval:()=>{}},document:{hidden:false},navigator:{onLine:true}});
+ const {LiveClassUpdates}=load('src/components/dashboard/family/LiveClassCountdown.tsx',{'next/link':Link,'./FamilyNavigation':{useFamilyNavigationPending:()=>true},'next/navigation':{useRouter:()=>({refresh:()=>refreshes++})},react:{...React,useRef:()=>({current:false}),useCallback:fn=>fn,useEffect:fn=>fn(),useTransition:()=>[false,fn=>fn()]}},{window:{addEventListener(){},removeEventListener(){},setInterval:fn=>{tick=fn;return 1},clearInterval:()=>{}},document:{hidden:false,addEventListener(){},removeEventListener(){}},navigator:{onLine:true}});
  LiveClassUpdates({enabled:true});tick();assert.equal(refreshes,0);
 });

@@ -50,7 +50,7 @@ export default async function ParentSchedulePage({ searchParams }: PageProps) {
     <FamilyDashboardFrame
       roleLabel="Parent Dashboard"
       title="Join Classes"
-      subtitle="Choose your child and find their classes below. Join now appears when the teacher starts the class."
+      subtitle="Choose your child and open their classroom below. Zoom may show a waiting room until the teacher admits them."
       navItems={getParentNavItems(selectedChild?.id)}
       pendingReason={dashboard.pendingReason}
     >
@@ -58,7 +58,7 @@ export default async function ParentSchedulePage({ searchParams }: PageProps) {
       <LiveClassUpdates enabled={Boolean(selectedChild && !selectedChild.accessLocked)} />
       {params?.join ? (
         <div role="alert" className="rounded-[20px] border border-[#f0d3aa] bg-[#fff7eb] px-5 py-4 text-sm font-semibold text-[#7a531c]">
-          {params.join === "ended" ? "This Zoom class has already ended." : "This class has not started on Zoom yet. Join now will appear after the teacher starts it."}
+          {params.join === "ended" ? "This Zoom class has already ended." : "Open the classroom below. If Zoom shows a waiting room, stay there until your teacher starts or admits you."}
         </div>
       ) : null}
       <SectionCard eyebrow="Child selector" title="Choose a learner">

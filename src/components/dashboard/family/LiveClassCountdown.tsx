@@ -1,26 +1,39 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useFamilyNavigationPending } from "./FamilyNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 const pageRefreshers = new Set<() => void>();
 let pageRefreshTimer: number | null = null;
+let lastRefreshAt = 0;
+function refreshVisiblePage() {
+  if (document.hidden || !navigator.onLine || Date.now() - lastRefreshAt < 5000) return;
+  const refresh = pageRefreshers.values().next().value;
+  if (!refresh) return;
+  lastRefreshAt = Date.now();
+  refresh();
+}
 
-function subscribeToPageRefresh(refresh: () => void) {
+export function subscribeToPageRefresh(refresh: () => void) {
   pageRefreshers.add(refresh);
   if (pageRefreshTimer === null) {
-    pageRefreshTimer = window.setInterval(() => {
-      if (document.hidden || !navigator.onLine) return;
-      pageRefreshers.values().next().value?.();
-    }, 30000 + Math.floor(Math.random() * 5000));
+    pageRefreshTimer = window.setInterval(refreshVisiblePage, 30000 + Math.floor(Math.random() * 5000));
+    document.addEventListener("visibilitychange", refreshVisiblePage);
+    window.addEventListener("online", refreshVisiblePage);
+    window.addEventListener("focus", refreshVisiblePage);
+    window.addEventListener("pageshow", refreshVisiblePage);
   }
   return () => {
     pageRefreshers.delete(refresh);
     if (!pageRefreshers.size && pageRefreshTimer !== null) {
       window.clearInterval(pageRefreshTimer);
       pageRefreshTimer = null;
+      lastRefreshAt = 0;
+      document.removeEventListener("visibilitychange", refreshVisiblePage);
+      window.removeEventListener("online", refreshVisiblePage);
+      window.removeEventListener("focus", refreshVisiblePage);
+      window.removeEventListener("pageshow", refreshVisiblePage);
     }
   };
 }
@@ -75,7 +88,9 @@ export function LiveClassCountdown({
   const targetTime = useMemo(() => new Date(startsAt).getTime(), [startsAt]);
   const [now, setNow] = useState<number | null>(null);
   const millisecondsUntilStart = now === null ? null : targetTime - now;
-  const canJoin = Boolean(meetingUrl) && !accessLocked && isLive;
+  // A Zoom webhook is a status signal, not an admission gate. The destination
+  // rechecks the family, enrolment, roster and stopped-class state on the server.
+  const canJoin = Boolean(meetingUrl) && !accessLocked;
 
   useEffect(() => {
     const initial = window.setTimeout(() => setNow(Date.now()), 0);
@@ -84,7 +99,7 @@ export function LiveClassCountdown({
   }, []);
 
   // Teachers may start early, reschedule, or create a class while this page is open.
-  const shouldRefresh = Boolean(meetingUrl) && !accessLocked;
+  const shouldRefresh = !accessLocked;
   useEffect(() => {
     if (!shouldRefresh) return;
     return subscribeToPageRefresh(refresh);
@@ -94,22 +109,17 @@ export function LiveClassCountdown({
     <div className={`mt-4 rounded-[20px] border px-4 py-4 shadow-sm ${isLive ? "border-[#f4b85f] bg-[#102544]" : "border-white/10 bg-[#17243a]"}`}>
       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/65">{isLive ? "Live now" : "Starts in"}</p>
       <p className="mt-1 text-3xl font-semibold text-white">{isLive ? "Class has started on Zoom" : millisecondsUntilStart === null ? "Checking time..." : formatCountdown(millisecondsUntilStart)}</p>
+      {canJoin && <p className="mt-3 text-sm text-white/75">Zoom may show a waiting room until the teacher starts or admits you.</p>}
       {canJoin ? (
-        <Link
+        <a
           href={meetingUrl!}
-          prefetch={false}
-          target="_blank"
           className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-[#f4b85f] px-5 py-3 sm:w-auto text-sm font-bold text-[#102544] shadow-sm transition hover:bg-[#ffd082] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
-          Join now
-        </Link>
-      ) : meetingUrl && !accessLocked ? (
-        <p className="mt-3 text-sm text-white/75">
-          Join now will appear as soon as the teacher starts this class on Zoom.
-        </p>
+          {isLive ? "Join now" : "Open classroom"}
+        </a>
       ) : (
         <p className="mt-3 text-sm text-white/75">
-          Zoom link appears after access is unlocked.
+          {accessLocked ? "Classroom access is currently locked. Please check your enrolment status." : "The teacher has not added a classroom link yet. This page will update when it is ready."}
         </p>
       )}
     </div>
