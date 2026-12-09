@@ -8,8 +8,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 function load(file, deps = {}) {
+  if (file.endsWith('upload-receipt.ts')) deps = { ...deps, './upload-policy': load('src/lib/homework/upload-policy.ts', {}) };
+  const extra = {
+    './upload-policy': () => load('src/lib/homework/upload-policy.ts', {}),
+    '@/lib/homework/upload-policy': () => load('src/lib/homework/upload-policy.ts', {}),
+    './upload-receipt': () => load('src/lib/homework/upload-receipt.ts', {}),
+    '@/components/dashboard/HomeworkWorkflowForm': () => load('src/components/dashboard/HomeworkWorkflowForm.tsx', {}),
+  };
+  const originalDeps = deps;
+  deps = new Proxy(originalDeps, { has: (target, key) => key in target || key in extra, get: (target, key) => key in target ? target[key] : extra[key]?.() });
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, { exports, Date, Intl, URL, require: id => id in deps ? deps[id] : require(id) });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, { exports, Date, Intl, URL, File, Buffer, process, require: id => id in deps ? deps[id] : require(id) });
   return exports;
 }
 const payload = load('src/lib/genm/published-content.ts');

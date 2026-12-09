@@ -18,6 +18,7 @@ type LessonPayload = {
 };
 
 type TaskPayload = {
+  publishKey?: string | null;
   title: string;
   lessonId?: string | null;
   launchAt?: string | null;
@@ -118,6 +119,7 @@ export function parseTaskPayload(value: string | null) {
   if (!value || !value.startsWith(TASK_PREFIX)) {
     return {
       instructions: value,
+      publishKey: null as string | null,
       lessonId: null as string | null,
       launchAt: null as string | null,
       timezone: null as string | null,
@@ -138,6 +140,7 @@ export function parseTaskPayload(value: string | null) {
   if (!parsed) {
     return {
       instructions: value,
+      publishKey: null as string | null,
       lessonId: null as string | null,
       launchAt: null as string | null,
       timezone: null as string | null,
@@ -155,6 +158,7 @@ export function parseTaskPayload(value: string | null) {
 
   return {
     instructions: parsed.instructions ?? null,
+    publishKey: typeof parsed.publishKey === "string" ? parsed.publishKey : null,
     lessonId: typeof parsed.lessonId === "string" ? parsed.lessonId : null,
     launchAt: typeof parsed.launchAt === "string" && Number.isFinite(Date.parse(parsed.launchAt)) ? parsed.launchAt : null,
     timezone: parsed.timezone ?? null,

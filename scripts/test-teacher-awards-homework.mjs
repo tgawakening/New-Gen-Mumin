@@ -71,7 +71,7 @@ test('updating homework preserves first submission time and file; blank first su
   assert.equal(update.id, first.id);
   assert.equal(update.submittedAt.toISOString(), '2026-10-29T10:00:00.000Z');
   assert.equal(update.attachmentUrl, submission.attachmentUrl);
-  assert.equal(f.locks(), 2);
+  assert.equal(f.locks(), 4); // Each save locks the enrolment and submission rows.
   await assert.rejects(() => submissionFixture().saveHomeworkSubmission({ ...submission, submissionText: '', attachmentUrl: null }));
 });
 function awardFixture() {

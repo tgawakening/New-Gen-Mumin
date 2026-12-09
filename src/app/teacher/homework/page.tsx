@@ -1,3 +1,4 @@
+import { HomeworkInputError, isHomeworkRedirect } from "@/lib/homework/upload-policy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ClipboardList, FileText, Plus, UploadCloud } from "lucide-react";
@@ -32,7 +33,11 @@ export default async function TeacherHomeworkPage({ searchParams }: { searchPara
     const current = await getCurrentSession();
     if (!current || current.user.role !== "TEACHER") redirect("/auth/login");
     try { await updateTeacherHomework(current.user.id, formData); }
-    catch { redirect(`/teacher/homework?edit=${encodeURIComponent(String(formData.get("taskId") || ""))}&error=edit`); }
+    catch (error) {
+      if (isHomeworkRedirect(error)) throw error;
+      if(formData.get('_enhanced')==='1') return {error:error instanceof HomeworkInputError?error.message:'Homework changes could not be saved. Your form and uploads are kept; check the dates and links, then retry.'};
+      redirect(`/teacher/homework?edit=${encodeURIComponent(String(formData.get("taskId") || ""))}&error=edit`);
+    }
     refreshHomework();
     redirect("/teacher/homework?saved=1");
   }
