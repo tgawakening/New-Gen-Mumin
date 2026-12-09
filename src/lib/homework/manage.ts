@@ -1,3 +1,5 @@
+import { readHomeworkUploads } from "./upload-receipt";
+import { validateHomeworkFiles } from "./upload-policy";
 import "server-only";
 import { db } from "@/lib/db";
 import { canSeeTeacherProgramme } from "@/lib/teacher/programme-scope";
@@ -28,15 +30,20 @@ export async function updateTeacherHomework(userId: string, formData: FormData) 
   if (task.dueDate && dueRaw === homeworkDateDefaults(zone, task.dueDate).launch) dates.dueDate = task.dueDate;
   const retainedIds = new Set(formData.getAll("keepAttachment").map(String));
   const attachments = saved.attachments.filter((attachment) => attachment && retainedIds.has(attachment.id));
-  for (const file of formData.getAll("files")) {
-    if (typeof file === "string" || !file.size) continue;
-    const uploaded = await uploadTeacherMaterial({ programId: task.programId, teacherUserId: userId, file, title: file.name, folderName: `Tasks / ${title}`, purpose: "task", termId: saved.termId, publishToStudents: true, suppressNotifications: true });
-    attachments.push({ id: uploaded.id, name: uploaded.name, url: uploaded.webViewLink ?? null, mimeType: uploaded.mimeType ?? null, thumbnailUrl: uploaded.thumbnailLink ?? null });
-  }
   const resourceLinks = String(formData.get("resourceLinks") || "").split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
   for (const link of resourceLinks) {
     try { if (!["https:", "http:"].includes(new URL(link).protocol)) throw new Error(); }
     catch { throw new Error("Use a full http or https URL for each resource link."); }
+  }
+  const newFiles = formData.getAll("files").filter((file):file is File => file instanceof File && file.size>0);
+  validateHomeworkFiles(newFiles);
+  const staged=readHomeworkUploads(formData,{userId,kind:'teacher',programId:task.programId,taskId:task.id,draftId:String(formData.get('uploadDraftId')||'')});
+  validateHomeworkFiles([...newFiles, ...staged]);
+  attachments.push(...staged.map(file=>({id:file.id,name:file.name,url:file.url,mimeType:file.mimeType})));
+  for (const file of newFiles) {
+    if (typeof file === "string" || !file.size) continue;
+    const uploaded = await uploadTeacherMaterial({ programId: task.programId, teacherUserId: userId, file, title: file.name, folderName: `Tasks / ${title}`, purpose: "task", termId: saved.termId, publishToStudents: true, suppressNotifications: true });
+    attachments.push({ id: uploaded.id, name: uploaded.name, url: uploaded.webViewLink ?? null, mimeType: uploaded.mimeType ?? null, thumbnailUrl: uploaded.thumbnailLink ?? null });
   }
   // Updating the assignment leaves submissions, feedback and point awards untouched.
   return db.$transaction(async tx => {

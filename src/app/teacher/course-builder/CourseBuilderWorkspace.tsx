@@ -1,3 +1,7 @@
+import { randomUUID, createHash } from "node:crypto";
+import { HomeworkWorkflowForm, HomeworkFilePicker } from "@/components/dashboard/HomeworkWorkflowForm";
+import { readHomeworkUploads } from "@/lib/homework/upload-receipt";
+import { validateHomeworkFiles, HomeworkInputError, isHomeworkRedirect } from "@/lib/homework/upload-policy";
 import { LessonRemoveForm } from "@/components/dashboard/teacher/LessonRemoveForm";
 import { editedLessonSummary } from "@/lib/teacher/lesson-edit";
 import { HomeworkSubmittedFiles } from "@/components/dashboard/family/HomeworkSubmittedFiles";
@@ -329,6 +333,7 @@ export function CourseBuilderWorkspace({
   liveComposer = false,
   materialComposer = false,
 }: CourseBuilderWorkspaceProps) {
+  const homeworkUploadDraftId = randomUUID();
   const selectedRoster = selectedProgrammeSlug
     ? dashboard.rosters.find((roster) => {
         const programme = getGenMProgrammeByTitle(roster.title);
@@ -1021,6 +1026,7 @@ export function CourseBuilderWorkspace({
 
   async function publishStudentTask(formData: FormData) {
     "use server";
+    try {
 
     const currentSession = await getCurrentSession();
     if (!currentSession || currentSession.user.role !== "TEACHER") redirect("/auth/login");
@@ -1038,6 +1044,12 @@ export function CourseBuilderWorkspace({
     const linkedLessonId = cleanOptional(formData.get("taskLessonId"));
     const returnTab = String(formData.get("returnTab") || "task") === "plan" ? "plan" : "task";
     const attachmentFiles = getUploadFiles(formData, "taskFiles");
+    validateHomeworkFiles(attachmentFiles);
+    const draftId = String(formData.get("uploadDraftId") || "");
+    if (draftId.length > 100) throw new HomeworkInputError("Reopen the homework form and try again.");
+    const publishKey = draftId ? createHash('sha256').update(currentSession.user.id + ':' + draftId).digest('hex') : undefined;
+    const staged = readHomeworkUploads(formData,{userId:currentSession.user.id,kind:'teacher',programId,draftId});
+    validateHomeworkFiles([...attachmentFiles, ...staged]);
     const currentDashboard = await getTeacherDashboardData(currentSession.user.id);
     if (!currentDashboard?.rosters.some((program) => program.programId === programId)) throw new Error("Choose a programme assigned to you.");
     const timezone = currentDashboard.profile.timezone || "Europe/London";
@@ -1046,11 +1058,11 @@ export function CourseBuilderWorkspace({
     if (linkedLessonId && (!linkedLesson || ["Module", "WeekTopic", "DeletedModule", "DeletedWeekTopic"].includes(parseLessonPayload(linkedLesson.summary).contentType || ""))) throw new Error("Choose a lesson from this programme.");
     const linkedContent = linkedLesson ? parseLessonPayload(linkedLesson.summary, linkedLesson.homework) : null;
 
-    if (!programId || !title || !instructions) {
-      throw new Error("Please complete programme, task title, and instructions before publishing.");
+    if (!programId || !title || !instructions || title.length > 191) {
+      throw new HomeworkInputError("Add a task title (up to 191 characters), programme and clear instructions.");
     }
 
-    const attachments = await uploadBuilderAttachments({
+    const attachments = [...staged.map(file => ({id:file.id,name:file.name,url:file.url,mimeType:file.mimeType})), ...await uploadBuilderAttachments({
       files: attachmentFiles,
       programId,
       teacherUserId,
@@ -1058,7 +1070,7 @@ export function CourseBuilderWorkspace({
       titlePrefix: weekLabel || title,
       purpose: "task",
       termId: linkedContent?.termId || termId,
-    });
+    })];
 
     const assignment = await createHomeworkWithNotification({
       data: {
@@ -1066,6 +1078,7 @@ export function CourseBuilderWorkspace({
         title,
         instructions: buildTaskPayload({
           title,
+          publishKey,
           lessonId: linkedLessonId,
           launchAt,
           timezone,
@@ -1082,7 +1095,7 @@ export function CourseBuilderWorkspace({
         }),
         dueDate,
       },
-    }, teacherUserId, launchAt);
+    }, teacherUserId, launchAt, publishKey);
 
     after(() => deliverHomeworkNotifications(1, assignment.id));
 
@@ -1096,6 +1109,12 @@ export function CourseBuilderWorkspace({
     revalidatePath("/student");
     revalidatePath("/student/courses");
     redirect(`${successRedirectPath}?tab=${returnTab}&success=task`);
+    } catch (error) {
+      if (isHomeworkRedirect(error)) throw error;
+      console.error('[homework-publish]',error instanceof Error ? error.name : 'Unknown error');
+      if(formData.get('_enhanced')==='1') return {error:error instanceof HomeworkInputError ? error.message : 'Homework could not be published. Your instructions and uploaded files are kept. Check the dates, programme and module, then retry.'};
+      throw error;
+    }
   }
 
   async function uploadMaterialKitAction(formData: FormData) {
@@ -2054,10 +2073,10 @@ export function CourseBuilderWorkspace({
                   </Link>
                 </div>
 
-                <form action={publishStudentTask} className="grid gap-4">
+                <HomeworkWorkflowForm action={publishStudentTask} className="grid gap-4"><input type="hidden" name="uploadDraftId" value={homeworkUploadDraftId} />
                   <input type="hidden" name="programId" value={selectedProgramId} />
                   <input type="hidden" name="taskWeekLabel" value={prefillWeekLabel ?? ""} />
-                  <label className="mb-3 grid gap-2 text-sm font-semibold text-[#22304a]">Module<select name="taskTermId" defaultValue={prefillTermId || genMTerms[0].id} className="rounded-2xl border border-[#d8e3ed] p-3">{genMTerms.map((term) => <option key={term.id} value={term.id}>{term.title}</option>)}</select><span className="text-xs font-normal text-[#617184]">Homework linked to a lesson uses that lesson&apos;s module.</span></label>
+                  <label className="mb-3 grid gap-2 text-sm font-semibold text-[#22304a]">Module<select name="taskTermId" defaultValue={prefillTermId || genMTerms[0].id} className="rounded-2xl border border-[#d8e3ed] p-3">{genMTerms.map((term) => <option key={term.id} value={term.id}>{term.title}</option>)}</select><span className="text-xs font-normal text-[#617184]">Homework linked to a lesson uses that lesson&apos;s module. A private module must be shared before students can see its homework.</span></label>
                   <input type="hidden" name="taskProgrammeFocus" value={selectedProgramme.title} />
                   <input type="hidden" name="returnTab" value="plan" />
                   <label className="mb-3 grid gap-2 text-sm font-semibold text-[#22304a]">Assign to<select name="taskLessonId" defaultValue={lessonId || ""} className="rounded-2xl border border-[#d8e3ed] p-3"><option value="">Whole programme / module</option>{parsedVisibleLessons.filter(({ entry }) => entry.programId === selectedProgramId).map(({ entry, parsed }) => <option key={entry.id} value={entry.id}>{parsed.topic || entry.topic}</option>)}</select><span className="text-xs font-normal text-[#617184]">Choose a specific lesson, or leave this as programme homework.</span></label>
@@ -2073,16 +2092,16 @@ export function CourseBuilderWorkspace({
                     <input name="taskCategory" className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" placeholder="Worksheet, recitation, project..." />
                     <select name="evidenceMode" className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm">
                       <option value="">Evidence type</option>
-                      <option value="photo">Photo upload</option>
+                      <option value="photo">Photo upload</option><option value="audio">Audio / recitation</option>
                       <option value="video">Short video</option>
                       <option value="document">Document/PPT</option>
                       <option value="verbal">Verbal explanation</option>
                     </select>
                   </div>
-                  <input name="taskLinks" className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" placeholder="Optional Drive, worksheet, or reference links" />
-                  <input name="taskFiles" type="file" multiple accept="image/*,video/*,.pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx" className="text-sm file:mr-3 file:rounded-full file:border-0 file:bg-[#22304a] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white" />
+                  <input aria-label="Resource links (optional)" name="taskLinks" className="rounded-2xl border border-[#d8e3ed] px-4 py-3 text-sm" placeholder="Optional Drive, worksheet, or reference links" />
+                  <HomeworkFilePicker name="taskFiles" label="Attach worksheets, audio or other resources (optional)" />
                   <FormSubmitButton pendingLabel="Publishing task..." className="w-fit rounded-full bg-[#22304a] px-5 py-3 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70">Publish task</FormSubmitButton>
-                </form>
+                </HomeworkWorkflowForm>
               </div>
             </div>
           ) : null}
@@ -2179,7 +2198,7 @@ export function CourseBuilderWorkspace({
 
           {normalizedActiveTab === "task" ? (
             <TeacherSection eyebrow="Student work" title="Assign a task with resources">
-              <form action={publishStudentTask} className="grid gap-4">
+              <HomeworkWorkflowForm action={publishStudentTask} className="grid gap-4"><input type="hidden" name="uploadDraftId" value={homeworkUploadDraftId} />
                 <input type="hidden" name="programId" value={selectedRoster?.programId ?? ""} />
                 <input type="hidden" name="returnTab" value="task" />
 
@@ -2263,19 +2282,13 @@ export function CourseBuilderWorkspace({
                   />
                 </label>
 
-                <label className="grid gap-2 text-sm font-medium text-[#2a3f56]">
+                <div className="grid gap-2 text-sm font-medium text-[#2a3f56]">
                   Task files
                   <div className="rounded-[18px] border border-dashed border-[#b9c6d6] bg-[#fbfdff] px-4 py-5">
-                    <input
-                      name="taskFiles"
-                      type="file"
-                      multiple
-                      accept="image/*,video/*,.pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx"
-                      className="w-full text-sm text-[#22304a] file:mr-4 file:rounded-full file:border-0 file:bg-[#22304a] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white"
-                    />
+                    <HomeworkFilePicker name="taskFiles" label="Attach worksheets, audio or other resources (optional)" />
                     <p className="mt-2 text-xs font-normal text-[#617184]">Uploaded files are saved to Google Drive and shown with this task in the student LMS.</p>
                   </div>
-                </label>
+                </div>
 
                 <label className="grid gap-2 text-sm font-medium text-[#2a3f56]">
                   Parent guidance note
@@ -2290,7 +2303,7 @@ export function CourseBuilderWorkspace({
                 <FormSubmitButton pendingLabel="Publishing student task..." className="inline-flex w-fit rounded-full bg-[#22304a] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1a2740] disabled:cursor-wait disabled:opacity-70">
                   Publish student task
                 </FormSubmitButton>
-              </form>
+              </HomeworkWorkflowForm>
 
               <div className="mt-8 border-t border-[#eadfce] pt-6">
                 <h3 className="text-lg font-semibold text-[#22304a]">Submission tracker</h3>

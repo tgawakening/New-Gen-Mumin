@@ -1,4 +1,5 @@
 import "server-only";
+import { awardHousePointsOnce, HOUSE_POINT_RULES } from "@/lib/community/point-awards";
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -8,8 +9,14 @@ import { loadModuleSharing, moduleIsShared } from "@/lib/curriculum/handover";
 import { canSeeTeacherProgramme } from "@/lib/teacher/programme-scope";
 import { sendStudentTaskAssignedEmail, sendHomeworkSubmittedEmail } from "@/lib/email/notifications";
 
-export async function createHomeworkWithNotification(input: { data: Prisma.AssignmentUncheckedCreateInput }, teacherUserId: string, launchAt: string | null) {
+export async function createHomeworkWithNotification(input: { data: Prisma.AssignmentUncheckedCreateInput }, teacherUserId: string, launchAt: string | null, publishKey?: string) {
   return db.$transaction(async tx => {
+    if (publishKey) {
+      if (!/^[a-f0-9]{64}$/.test(publishKey) || !String(input.data.instructions).includes(`"publishKey":"${publishKey}"`)) throw new Error("Invalid homework publish key.");
+      await tx.$queryRaw`SELECT id FROM Program WHERE id = ${input.data.programId} FOR UPDATE`;
+      const existing = await tx.assignment.findFirst({where:{programId:input.data.programId,instructions:{contains:`"publishKey":"${publishKey}"`}}});
+      if (existing) return existing;
+    }
     const assignment = await tx.assignment.create(input);
     await tx.billingEmailJob.create({ data: { key: `homework-launch:${assignment.id}`, kind: "HOMEWORK_LAUNCH", recordId: assignment.id, toEmail: "", payload: { teacherUserId }, status: "HOMEWORK_PENDING", nextAttemptAt: launchAt ? new Date(launchAt) : new Date() } });
     return assignment;
@@ -53,6 +60,8 @@ export async function notifyHomeworkSubmission(submissionId: string, version?: s
   const submission = await db.assignmentSubmission.findUnique({ where: { id: submissionId }, include: { student: { include: { user: true } }, assignment: { include: { program: { include: { teacherAssignments: { include: { teacher: { include: { user: true, programRosters: true } } } } } } } } } });
   if (!submission || !submission.submittedAt || (version && submission.updatedAt.toISOString() !== version)) return { cancelled: true };
   const assignment = submission.assignment;
+  // The durable submission job retries point delivery as well as teacher notifications.
+  await awardHousePointsOnce({ studentId: submission.studentId, points: HOUSE_POINT_RULES.HOMEWORK_SUBMITTED.points, reason: `${HOUSE_POINT_RULES.HOMEWORK_SUBMITTED.label}: ${assignment.title}`, sourceType: "HOMEWORK_SUBMITTED", sourceId: assignment.id, notificationHref: `/student/homework?task=${encodeURIComponent(assignment.id)}` });
   const ownerJob = await db.billingEmailJob.findUnique({ where: { key: `homework-launch:${assignment.id}` } });
   const ownerId = (ownerJob?.payload as { teacherUserId?: string } | undefined)?.teacherUserId;
   const teachers = assignment.program.teacherAssignments.map(link => link.teacher).filter(teacher => {

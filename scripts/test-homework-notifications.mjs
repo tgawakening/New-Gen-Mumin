@@ -6,12 +6,12 @@ import * as crypto from 'node:crypto';
 import ts from 'typescript';
 function load(file, deps) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Date, Intl, Map, Set, URL, URLSearchParams, console, require: name => name === 'server-only' ? {} : deps[name] });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Error, Date, Intl, Map, Set, URL, URLSearchParams, console, require: name => name === 'server-only' ? {} : deps[name] });
   return exports;
 }
 const payload = load('src/lib/genm/published-content.ts', {});
 const timing = load('src/lib/homework/timing.ts', {});
-function fixture({ future = false, shared = true, failEmail = false } = {}) {
+function fixture({ future = false, shared = true, failEmail = false, failPoints = false } = {}) {
   const emails = [], notifications = new Map(), jobs = [], updates = [];
   const parent = (id) => ({ userId: id, user: { email: `${id}@example.com`, firstName: id } });
   const student = { id: 'child', userId: 'student', displayName: 'Learner', user: { email: 'student@example.com', firstName: 'Learner' }, parents: [{ parent: parent('mum') }, { parent: parent('dad') }] };
@@ -28,7 +28,7 @@ function fixture({ future = false, shared = true, failEmail = false } = {}) {
     billingEmailJob: { create: async query => jobs.push(query.data), findUnique: async () => ({ payload: { teacherUserId: 'owner' } }), findMany: async () => jobs, updateMany: async query => { updates.push(query); return { count: 1 }; } },
   };
   db.$transaction = async fn => fn(db);
-  const service = load('src/lib/homework/notifications.ts', { 'node:crypto': crypto, '@/lib/db': { db }, '@/lib/genm/published-content': payload, '@/lib/homework/timing': timing, '@/lib/curriculum/handover': { loadModuleSharing: async () => ({}), moduleIsShared: () => shared }, '@/lib/teacher/programme-scope': { canSeeTeacherProgramme: () => true }, '@/lib/email/notifications': { sendStudentTaskAssignedEmail: async input => { emails.push(input); return failEmail ? { failed: true } : {}; }, sendHomeworkSubmittedEmail: async input => { emails.push(input); return {}; } } });
+  const service = load('src/lib/homework/notifications.ts', { '@/lib/community/point-awards': { HOUSE_POINT_RULES: { HOMEWORK_SUBMITTED: { points: 10, label: 'Homework submitted' } }, awardHousePointsOnce: async () => { if(failPoints) throw Error("Points temporarily unavailable"); } }, 'node:crypto': crypto, '@/lib/db': { db }, '@/lib/genm/published-content': payload, '@/lib/homework/timing': timing, '@/lib/curriculum/handover': { loadModuleSharing: async () => ({}), moduleIsShared: () => shared }, '@/lib/teacher/programme-scope': { canSeeTeacherProgramme: () => true }, '@/lib/email/notifications': { sendStudentTaskAssignedEmail: async input => { emails.push(input); return failEmail ? { failed: true } : {}; }, sendHomeworkSubmittedEmail: async input => { emails.push(input); return {}; } } });
   return { ...service, assignment, submission, teacher, emails, notifications, jobs, updates };
 }
 test('all linked parents receive their child and programme link even when the student has a deliverable email', async () => {
@@ -61,4 +61,19 @@ test('superseded submissions and teachers outside the student roster do not rece
 test('failed launch emails return to the durable queue with a retry time', async () => {
   const f = fixture({ failEmail: true }); f.jobs.push({ id: 'job', kind: 'HOMEWORK_LAUNCH', recordId: 'task', payload: { teacherUserId: 'owner' }, attempts: 0 });
   await f.deliverHomeworkNotifications(); assert.equal(f.updates[0].data.status, 'HOMEWORK_PROCESSING'); assert.equal(f.updates.at(-1).data.status, 'HOMEWORK_PENDING'); assert.ok(f.updates.at(-1).data.nextAttemptAt > new Date());
+});
+
+test('teacher publish retry reuses one homework and notification job under its programme lock', async () => {
+ const rows=[], jobs=[], locks=[];
+ const tx={ $queryRaw:async(...args)=>locks.push(args), assignment:{findFirst:async()=>rows[0]??null,create:async input=>{const row={id:'task',...input.data};rows.push(row);return row;}}, billingEmailJob:{create:async input=>jobs.push(input.data)} };
+ const service=load('src/lib/homework/notifications.ts',{'node:crypto':crypto,'@/lib/db':{db:{$transaction:async fn=>fn(tx)}}});
+ const key='a'.repeat(64), input={data:{programId:'arabic',title:'Recitation',instructions:JSON.stringify({publishKey:key})}};
+ const first=await service.createHomeworkWithNotification(input,'teacher',null,key), second=await service.createHomeworkWithNotification(input,'teacher',null,key);
+ assert.equal(first.id,second.id);assert.equal(rows.length,1);assert.equal(jobs.length,1);assert.equal(locks.length,2);
+ await assert.rejects(service.createHomeworkWithNotification(input,'teacher',null,'invalid'));assert.equal(rows.length,1);
+});
+
+test('a temporary points failure leaves the saved submission in the durable retry queue',async()=>{
+ const f=fixture({failPoints:true});f.jobs.push({id:'job',kind:'HOMEWORK_SUBMISSION',recordId:'submission',payload:{version:f.submission.updatedAt.toISOString()},attempts:0});
+ await f.deliverHomeworkNotifications();assert.equal(f.updates.at(-1).data.status,'HOMEWORK_PENDING');assert.match(f.updates.at(-1).data.lastError,/Points temporarily unavailable/);assert.equal(f.submission.id,'submission');
 });
