@@ -37,7 +37,7 @@ export default async function StudentSchedulePage({ searchParams }: PageProps) {
     <FamilyDashboardFrame
       roleLabel="Student Dashboard"
       title="Join Classes"
-      subtitle="Live classes appear first. Tap Join now when your teacher starts."
+      subtitle="Live classes appear first. Open your classroom below and wait for your teacher to admit you."
       navItems={getStudentNavItems()}
       pendingReason={dashboard.pendingReason}
     >
@@ -45,7 +45,7 @@ export default async function StudentSchedulePage({ searchParams }: PageProps) {
       <LiveClassUpdates enabled={!child.accessLocked} />
       {params?.join ? (
         <div role="alert" className="rounded-[20px] border border-[#f0d3aa] bg-[#fff7eb] px-5 py-4 text-sm font-semibold text-[#7a531c]">
-          {params.join === "ended" ? "This Zoom class has already ended." : "This class has not started on Zoom yet. Join now will appear after the teacher starts it."}
+          {params.join === "ended" ? "This Zoom class has already ended." : "Open the classroom below. If Zoom shows a waiting room, stay there until your teacher starts or admits you."}
         </div>
       ) : null}
 
