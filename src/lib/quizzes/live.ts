@@ -1,4 +1,4 @@
-import { openQuizLobby } from "./runtime";
+import { openQuizLobby, refreshQuizRosterSeats } from "./runtime";
 import { QUIZ_LEASE_MS } from "./protocol";
 import "server-only";
 
@@ -84,6 +84,11 @@ export async function heartbeatLiveQuizSession(input: { sessionId: string; teach
     },
     data: { updatedAt: new Date() },
   });
+  if(result.count) {
+    const session = await db.quizLiveSession.findUnique({where:{id:input.sessionId}});
+    const quiz = session ? await db.quiz.findUnique({where:{id:session.quizId},select:{programId:true}}) : null;
+    if(quiz) await refreshQuizRosterSeats(input.sessionId,input.teacherUserId,quiz.programId);
+  }
   return result.count > 0;
 }
 
@@ -268,8 +273,8 @@ export async function getStudentLiveQuizSessionByStudentId(sessionId: string, st
   const effectiveRosterStudentIds = await getTeacherProgramRosterStudentIds(teacher.id, quiz.programId);
   if (!effectiveRosterStudentIds.includes(student.id)) return null;
 
-  const enrollment = await db.enrollment.findUnique({
-    where: { studentId_programId: { studentId: student.id, programId: quiz.programId } },
+  const enrollment = await db.enrollment.findFirst({
+    where: { studentId: student.id, status:{in:[...ACTIVE_ENROLLMENT_STATUSES]}, OR:[{programId:quiz.programId},{program:{slug:"full-bundle"}}] },
   });
   if (!enrollment || !ACTIVE_ENROLLMENT_STATUSES.includes(enrollment.status as (typeof ACTIVE_ENROLLMENT_STATUSES)[number])) {
     return null;
@@ -301,7 +306,9 @@ export async function getStudentLiveQuizSession(sessionId: string, studentUserId
 export async function listStudentActiveLiveQuizzesByStudentId(studentId: string) {
  const seats = await db.quizLiveSeat.findMany({ where: { studentId, session: { status: { in: ['WAITING','LIVE'] }, updatedAt: { gte: new Date(Date.now()-QUIZ_LEASE_MS) } } }, include: { session: true }, orderBy: { session: { createdAt: 'desc' } } });
  if (!seats.length) return [];
- const quizzes = await db.quiz.findMany({ where: { id: { in: seats.map(s => s.session.quizId) }, isPublished: true, program: { enrollments: { some: { studentId, status: { in: [...ACTIVE_ENROLLMENT_STATUSES] } } } } }, include: { program: true } });
+ const enrollments = await db.enrollment.findMany({where:{studentId,status:{in:[...ACTIVE_ENROLLMENT_STATUSES]}},select:{programId:true,program:{select:{slug:true}}}});
+ const bundle = enrollments.some(item=>item.program.slug==='full-bundle');
+ const quizzes = await db.quiz.findMany({ where: { id: { in: seats.map(s => s.session.quizId) }, isPublished: true, ...(!bundle?{programId:{in:enrollments.map(item=>item.programId)}}:{}) }, include: { program: true } });
  return seats.flatMap(s => { const quiz = quizzes.find(q => q.id === s.session.quizId); return quiz ? [{...s.session, quiz}] : []; });
 }
 export async function listStudentActiveLiveQuizzes(studentUserId: string) {
