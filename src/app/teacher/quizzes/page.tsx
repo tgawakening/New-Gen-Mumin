@@ -12,7 +12,7 @@ import { ActionToast } from "@/components/dashboard/ActionToast";
 import { TeacherDashboardFrame, TeacherMetricGrid, TeacherSection, formatDate } from "@/components/dashboard/teacher/TeacherDashboardFrame";
 
 type PageProps = {
-  searchParams?: Promise<{ reviewed?: string; created?: string; updated?: string; deleted?: string; error?: string }>;
+  searchParams?: Promise<{ reviewed?: string; created?: string; updated?: string; deleted?: string; error?: string; quiz?: string; attemptPage?: string }>;
 };
 
 export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
@@ -33,11 +33,14 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
     },
     orderBy: { updatedAt: "desc" },
   });
+  const selectedQuiz = quizLibrary.find(quiz => quiz.id === params.quiz);
+  const attemptWhere = { submittedAt: { not: null }, quiz: { programId: { in: assignedProgramIds } }, ...(selectedQuiz ? {quizId:selectedQuiz.id} : {}) };
+  const attemptCount = await db.quizAttempt.count({where:attemptWhere});
+  const attemptPages = Math.max(1, Math.ceil(attemptCount / 8));
+  const attemptPage = Math.min(attemptPages, Math.max(1, Number.parseInt(params.attemptPage || '1',10) || 1));
+  const attemptHref = (page:number) => '/teacher/quizzes?' + new URLSearchParams({...(selectedQuiz?{quiz:selectedQuiz.id}:{}),attemptPage:String(page)}) + '#quiz-submissions';
   const reviewAttempts = await db.quizAttempt.findMany({
-    where: {
-      submittedAt: { not: null },
-      quiz: { programId: { in: assignedProgramIds } },
-    },
+    where: attemptWhere,
     include: {
       answers: true,
       quiz: {
@@ -53,6 +56,7 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
     },
     orderBy: [{ submittedAt: "desc" }, { createdAt: "desc" }],
     take: 8,
+    skip: (attemptPage - 1) * 8,
   });
 
   async function reviewQuizAttemptAction(formData: FormData) {
@@ -188,6 +192,7 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
                     {quiz.isPublished ? "Published" : "Draft"}
                   </span>
                   <StartLiveQuizButton quizId={quiz.id} published={quiz.isPublished} />
+                  <Link href={`/teacher/quizzes?quiz=${encodeURIComponent(quiz.id)}#quiz-submissions`} className="min-h-11 content-center rounded-full border bg-white px-3 py-2 text-xs font-semibold text-[#22304a]">Student submissions</Link>
                   <Link href={`/teacher/quizzes/create?editId=${quiz.id}`} className="rounded-full bg-[#22304a] px-3 py-1.5 text-xs font-semibold text-white">
                     Edit
                   </Link>
@@ -212,7 +217,8 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
         </div>
       </TeacherSection>
 
-      <TeacherSection eyebrow="Review queue" title="Recent quiz attempts">
+      <TeacherSection eyebrow="Review queue" title="Saved quiz submissions">
+        <div id="quiz-submissions" className="mb-4 flex scroll-mt-20 flex-wrap items-center justify-between gap-3 text-sm"><p>{selectedQuiz ? selectedQuiz.title : 'All assigned quizzes'} · {attemptCount} submitted attempts</p>{selectedQuiz && <Link href="/teacher/quizzes#quiz-submissions" className="py-2 underline">Show all quizzes</Link>}</div>
         <div className="space-y-4">
           {reviewAttempts.map((attempt) => {
             const studentName =
@@ -289,6 +295,7 @@ export default async function TeacherQuizzesPage({ searchParams }: PageProps) {
             </p>
           ) : null}
         </div>
+        {attemptPages > 1 && <nav aria-label="Quiz submission pages" className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm">{attemptPage>1 ? <Link href={attemptHref(attemptPage-1)} className="min-h-11 content-center underline">Previous submissions</Link>:<span/>}<span>Page {attemptPage} of {attemptPages}</span>{attemptPage<attemptPages ? <Link href={attemptHref(attemptPage+1)} className="min-h-11 content-center underline">Next submissions</Link>:<span/>}</nav>}
       </TeacherSection>
     </TeacherDashboardFrame>
   );
