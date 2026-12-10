@@ -16,6 +16,7 @@ export function getTeacherNavItems() {
     { label: "Attendance", href: "/teacher/attendance", icon: "check" },
     { label: "Materials", href: "/teacher/materials", icon: "folder" },
     { label: "Quizzes", href: "/teacher/quizzes", icon: "quiz" },
+    { label: "Quiz Results", href: "/teacher/quizzes/results", icon: "reports" },
     { label: "Journal", href: "/teacher/journal", icon: "journal" },
     { label: "Feedback", href: "/teacher/feedback", icon: "journal" },
     { label: "Missions & Sunnah", href: "/teacher/missions", icon: "quiz" },

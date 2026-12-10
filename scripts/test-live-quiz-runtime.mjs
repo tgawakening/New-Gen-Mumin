@@ -18,7 +18,7 @@ function fixture({allowed=true,status='LIVE'}={}) {
  const db={
   quizLiveSession:{findUnique:async()=>({...session}),findMany:async()=>[{...session}],updateMany:async({where,data})=>{if(where.currentQuestionStartedAt!==undefined && +where.currentQuestionStartedAt!==+session.currentQuestionStartedAt)return{count:0};Object.assign(session,data);return{count:1};}},
   quiz:{findUnique:async()=>quiz,findMany:async()=>[quiz]},studentProfile:{findMany:async()=>[learner]},enrollment:{findMany:async()=>[{studentId:'child',programId:'arabic'}]},
-  quizLiveSeat:{findFirst:async({where})=>{assert.equal(where.student.OR[0].parents.some.parent.userId,'parent');assert.equal(where.student.enrollments.some.programId,'arabic');return allowed&&(!where.studentId||where.studentId==='child')?seat:null;},findMany:async()=>allowed?[seat]:[],update:async()=>seat},
+  quizLiveSeat:{findFirst:async({where})=>{assert.equal(where.student.OR[0].parents.some.parent.userId,'parent');assert.equal(where.student.enrollments.some.OR[0].programId,'arabic');return allowed&&(!where.studentId||where.studentId==='child')?seat:null;},findMany:async()=>allowed?[seat]:[],update:async()=>seat},
   houseMembership:{findUnique:async()=>({houseId:'house'})},housePointLedger:{create:async({data})=>ledgers.push(data)},
   quizLiveResponse:{findMany:async()=>responses,findUnique:async({where})=>responses.find(r=>r.questionId===where.sessionId_questionId_studentId.questionId)||null},
   $executeRaw:async(strings,...args)=>{const [id,questionId,studentId,answer,isCorrect,earnedPoints,housePointsAwarded,answeredAt,sessionId,currentQuestionId,currentRound]=args;if(sessionId!==session.id||session.status!=='LIVE'||session.currentQuestionId!==currentQuestionId||+session.currentQuestionStartedAt!==+currentRound)return 0;if(responses.some(r=>r.questionId===questionId))throw Object.assign(new Error('duplicate'),{code:'P2010'});responses.push({id,questionId,studentId,answer:JSON.parse(answer),isCorrect,earnedPoints,housePointsAwarded,answeredAt});return 1;},
@@ -43,3 +43,30 @@ test('reopening needs current round and refreshes timer without deleting answers
 
 test('Qabila credit equals the configured question score and preserves the result snapshot',async()=>{const f=fixture();const result=await f.service.submitQuizAnswer('session',parent,answer,round);assert.equal(result.points,5);assert.equal(f.responses[0].earnedPoints,5);assert.equal(f.responses[0].housePointsAwarded,5);assert.equal(f.responses[0].answer.questionCount,2);assert.equal(f.ledgers[0].points,5);});
 test('incorrect answers do not create Qabila credit',async()=>{const f=fixture();const result=await f.service.submitQuizAnswer('session',parent,{...answer,answer:'B'},round);assert.equal(result.points,0);assert.equal(f.ledgers.length,0);assert.equal(f.responses[0].housePointsAwarded,0);});
+
+test('a full-bundle learner with a quiz invitation is eligible without a duplicate subject enrollment',async()=>{
+ const f=fixture({status:'WAITING'});f.db.enrollment.findMany=async()=>[{studentId:'child',programId:'bundle',program:{slug:'full-bundle'}}];
+ assert.equal((await f.service.quizLobbyList(parent)).length,1);
+ f.db.enrollment.findMany=async()=>[{studentId:'child',programId:'other',program:{slug:'other'}}];assert.equal((await f.service.quizLobbyList(parent)).length,0);
+});
+test('teacher roster reconciliation adds newly eligible direct and full-bundle learners without duplicating seats',async()=>{
+ const f=fixture(),seats=[{studentId:'child'}],reads=[];f.db.$queryRaw=async()=>[];
+ f.db.teacherProfile={findUnique:async()=>({id:'teacher-profile',programAssignments:[{programId:'arabic'}]})};
+ f.db.enrollment.findMany=async query=>{reads.push(query);assert.equal(query.where.OR[1].program.slug,'full-bundle');return [{studentId:'child'},{studentId:'new-child'},{studentId:'new-child'}];};
+ f.db.quizLiveSeat.findMany=async()=>seats;f.db.quizLiveSeat.createMany=async({data,skipDuplicates})=>{assert.equal(skipDuplicates,true);seats.push(...data);};
+ const service=load('src/lib/quizzes/runtime.ts',{'@/lib/db':{db:f.db},'@/lib/auth/family-learner-access':familyAccess,'@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>({read:{teacher:async()=>['child','new-child']}})},'@/lib/community/house-points':{},'@/lib/quizzes/avatars':{},'./protocol':protocol});
+ await service.controlQuiz('session',teacher,{action:'heartbeat'});await service.controlQuiz('session',teacher,{action:'heartbeat'});
+ assert.equal(seats.length,2);assert.equal(seats[1].studentId,'new-child');assert.equal(seats[1].sessionId,'session');
+ f.db.teacherProfile.findUnique=async()=>({id:'unassigned',programAssignments:[]});await service.refreshQuizRosterSeats('other-session','unassigned','arabic');assert.equal(seats.length,2);
+});
+
+test('roster refresh does not add invitations to a finished session or a session owned by another teacher',async()=>{
+ for(const mode of ['ended','other-owner']){
+  const f=fixture();let writes=0;
+  f.db.teacherProfile={findUnique:async()=>({id:'profile',programAssignments:[{programId:'arabic'}]})};
+  f.db.enrollment.findMany=async()=>[{studentId:'new-child'}];f.db.quizLiveSeat.findMany=async()=>[];f.db.quizLiveSeat.createMany=async()=>writes++;f.db.$queryRaw=async()=>[];
+  f.db.quizLiveSession.findUnique=async()=>({...live,...(mode==='ended'?{status:'ENDED'}:{teacherUserId:'other'})});
+  const service=load('src/lib/quizzes/runtime.ts',{'@/lib/db':{db:f.db},'@/lib/auth/family-learner-access':familyAccess,'@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>({read:{teacher:async()=>['new-child']}})},'@/lib/community/house-points':{},'@/lib/quizzes/avatars':{},'./protocol':protocol});
+  await service.refreshQuizRosterSeats('session','teacher','arabic');assert.equal(writes,0);
+ }
+});

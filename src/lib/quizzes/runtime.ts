@@ -35,14 +35,33 @@ export async function quizLobbyList(user: SessionUser): Promise<QuizLobby[]> {
  const [seats, quizzes, enrollments] = await Promise.all([
   db.quizLiveSeat.findMany({ where: { studentId: { in: learners.map(c => c.id) }, sessionId: { in: sessions.map(s => s.id) } }, select: { studentId: true, sessionId: true } }),
   db.quiz.findMany({ where: { id: { in: sessions.map(s => s.quizId) }, isPublished: true }, select: { id: true, title: true, programId: true } }),
-  db.enrollment.findMany({ where: { studentId: { in: learners.map(c => c.id) }, status: { in: [...activeEnrollments] } }, select: { studentId: true, programId: true } }),
+  db.enrollment.findMany({ where: { studentId: { in: learners.map(c => c.id) }, status: { in: [...activeEnrollments] } }, select: { studentId: true, programId: true, program: {select:{slug:true}} } }),
  ]);
  return seats.flatMap(seat => {
   const session = sessions.find(s => s.id === seat.sessionId), learner = learners.find(c => c.id === seat.studentId);
   const quiz = quizzes.find(q => q.id === session?.quizId);
-  if (!session || !learner || !quiz || !enrollments.some(e => e.studentId === learner.id && e.programId === quiz.programId)) return [];
+  if (!session || !learner || !quiz || !enrollments.some(e => e.studentId === learner.id && (e.programId === quiz.programId || e.program?.slug === 'full-bundle'))) return [];
   return [{ sessionId: session.id, studentId: learner.id, childName: learner.displayName || `${learner.user.firstName} ${learner.user.lastName}`, title: quiz.title, status: session.status }];
  });
+}
+// Coalesce teacher roster refreshes; never recompute rosters for student answer polling.
+const rosterRefresh = shortCache(30000, async key => {
+ const [sessionId,teacherUserId,programId] = JSON.parse(key) as [string,string,string];
+ const teacher = await db.teacherProfile.findUnique({where:{userId:teacherUserId},include:{programAssignments:true}});
+ if (!teacher?.programAssignments.some(item=>item.programId===programId)) return;
+ const roster = await createReadOnlyRosterResolver().read.teacher(teacher.id, programId);
+ const enrolled = await db.enrollment.findMany({where:{studentId:{in:roster},status:{in:[...activeEnrollments]},OR:[{programId},{program:{slug:'full-bundle'}}]},select:{studentId:true}});
+ const current = await db.quizLiveSeat.findMany({where:{sessionId},select:{studentId:true}});
+ const missing = [...new Set(enrolled.map(item=>item.studentId))].filter(id=>!current.some(seat=>seat.studentId===id));
+ if(missing.length) await db.$transaction(async tx=>{
+  await tx.$queryRaw`SELECT id FROM QuizLiveSession WHERE id = ${sessionId} FOR UPDATE`;
+  const session = await tx.quizLiveSession.findUnique({where:{id:sessionId}});
+  if(!session || session.teacherUserId!==teacherUserId || session.quizId===undefined || !['WAITING','LIVE'].includes(session.status)) return;
+  await tx.quizLiveSeat.createMany({data:missing.map(studentId=>({sessionId,studentId})),skipDuplicates:true});
+ });
+});
+export async function refreshQuizRosterSeats(sessionId: string, teacherUserId: string, programId: string) {
+ await rosterRefresh.get(JSON.stringify([sessionId,teacherUserId,programId]));
 }
 export async function openQuizLobby(quizId: string, teacherUserId: string) {
  const [teacher, quiz] = await Promise.all([
@@ -53,9 +72,9 @@ export async function openQuizLobby(quizId: string, teacherUserId: string) {
  if (!quiz.isPublished) throw new QuizError('Publish this quiz before opening the lobby.');
  if (!quiz.questions.length) throw new QuizError('Add a question before starting.');
  const existing = await db.quizLiveSession.findFirst({ where: { quizId, teacherUserId, status: { in: ['WAITING', 'LIVE'] }, updatedAt: { gte: new Date(Date.now() - QUIZ_LEASE_MS) }, seats: { some: {} } } });
- if (existing) return existing;
+ if (existing) { await refreshQuizRosterSeats(existing.id,teacherUserId,quiz.programId); return existing; }
  const roster = await createReadOnlyRosterResolver().read.teacher(teacher.id, quiz.programId);
- const enrolled = await db.enrollment.findMany({ where: { studentId: { in: roster }, programId: quiz.programId, status: { in: [...activeEnrollments] } }, select: { studentId: true } });
+ const enrolled = await db.enrollment.findMany({ where: { studentId: { in: roster }, OR: [{programId:quiz.programId},{program:{slug:'full-bundle'}}], status: { in: [...activeEnrollments] } }, select: { studentId: true } });
  if (!enrolled.length) throw new QuizError('No eligible learners are assigned to this programme. Check your roster first.');
  const result = await db.$transaction(async tx => {
   await tx.$queryRaw`SELECT id FROM User WHERE id = ${teacherUserId} FOR UPDATE`;
@@ -77,7 +96,7 @@ async function context(sessionId: string, user: SessionUser, studentId?: string)
  }
  if (!quiz.isPublished || !['PARENT','STUDENT'].includes(user.role)) throw new QuizError('This quiz is not available.', 403);
  if (user.role === 'PARENT' && !studentId) throw new QuizError('Choose the child taking this quiz before continuing.', 400);
- const seat = await db.quizLiveSeat.findFirst({ where: { sessionId, ...(studentId ? { studentId } : {}), student: { ...familyLearnerAccess(user), enrollments: { some: { programId: quiz.programId, status: { in: [...activeEnrollments] } } } } }, include: { student: { select: { id: true, displayName: true, user: { select: { firstName: true, avatarUrl: true } } } } } });
+ const seat = await db.quizLiveSeat.findFirst({ where: { sessionId, ...(studentId ? { studentId } : {}), student: { ...familyLearnerAccess(user), enrollments: { some: { OR: [{programId:quiz.programId},{program:{slug:'full-bundle'}}], status: { in: [...activeEnrollments] } } } } }, include: { student: { select: { id: true, displayName: true, user: { select: { firstName: true, avatarUrl: true } } } } } });
  if (!seat) throw new QuizError('This learner is not on the roster for this live quiz.', 403);
  return { session, quiz, seat };
 }
@@ -159,6 +178,7 @@ export async function controlQuiz(sessionId: string, user: SessionUser, input: {
  if (user.role !== 'TEACHER') throw new QuizError('Teacher access required.', 403);
  const { session, quiz } = await context(sessionId, user);
  if (input.action === 'heartbeat') {
+  if (session.status !== 'ENDED') await refreshQuizRosterSeats(sessionId,user.id,quiz.programId);
   await db.quizLiveSession.updateMany({ where: { id: sessionId, teacherUserId: user.id, status: { in: ['WAITING','LIVE'] } }, data: { updatedAt: new Date() } }); invalidate(sessionId); return;
  }
  if (input.action === 'open' || input.action === 'reopen') {
