@@ -201,13 +201,21 @@ test('the parent certificate picker offers Guardian of the Week and the form sav
 for (const badgeKey of ["MUM_OF_WEEK", "GUARDIAN_OF_WEEK"]) test(`an active teacher can receive ${badgeKey} with an entered display name`, async () => {
   const f = mumFixture("emancheman413@gmail.com", "COMMUNICATIONS");
   const form = findForm(await f.Page());
-  assert.match(renderToStaticMarkup(React.createElement("div", null, form.props.children)), /value="teacher:t1">Teacher One/);
+  assert.match(renderToStaticMarkup(React.createElement("div", null, form.props.children)), /Teacher \(1\)/);
   const data = new FormData();
   for (const [key, value] of Object.entries({ recipient: "teacher:t1", badgeKey, recipientName: "Teacher Name for Print", evidence: "Encouraging learners every week.", featuredWeek: "2026-10-26" })) data.set(key, value);
   await assert.rejects(form.props.action(data), /communications\/parent-recognition\?awarded/);
   assert.equal(f.writes[0].teacherId, "t1");
   assert.equal(f.writes[0].parentId, undefined);
   assert.equal(f.writes[0].recipientName, "Teacher Name for Print");
+});
+
+test("the teacher name picker is available when there are no parent recipients", async () => {
+  const f = mumFixture("emancheman413@gmail.com", "COMMUNICATIONS", []);
+  const form = findForm(await f.Page());
+  const html = renderToStaticMarkup(React.createElement("div", null, form.props.children));
+  assert.match(html, /Teacher name/);
+  assert.match(html, /value="teacher:t1">Teacher One/);
 });
 
 test("editing a teacher certificate name persists the normalized text without changing the teacher", async () => {
