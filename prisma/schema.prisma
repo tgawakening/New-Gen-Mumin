@@ -153,6 +153,7 @@ model TeacherProfile {
   hoursSubmissions   TeacherHoursSubmission[]
   payslips           TeacherPayslip[]
   payrollSettings    TeacherPayrollSettings?
+  parentStyleAwards  ParentRecognitionAward[]
 }
 
 model TeacherProgram {
@@ -1225,7 +1226,8 @@ model RecognitionAwardRecipient {
 
 model ParentRecognitionAward {
   id                String        @id @default(cuid())
-  parentId          String
+  parentId          String?
+  teacherId         String?
   pointsStudentId   String?
   badgeKey          String
   title             String
@@ -1240,9 +1242,11 @@ model ParentRecognitionAward {
   revokedByUserId   String?
   certificateCode   String        @unique @default(cuid())
   awardedAt         DateTime      @default(now())
-  parent             ParentProfile @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  parent             ParentProfile? @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  teacher            TeacherProfile? @relation(fields: [teacherId], references: [id], onDelete: SetNull)
 
   @@unique([parentId, badgeKey, sourceId], map: "ParentRecognition_parent_badge_source_key")
+  @@unique([teacherId, badgeKey, sourceId], map: "ParentRecognition_teacher_badge_source_key")
   @@index([parentId, awardedAt])
   @@index([featuredWeek, isPublic])
   @@index([awardedByUserId, awardedAt])

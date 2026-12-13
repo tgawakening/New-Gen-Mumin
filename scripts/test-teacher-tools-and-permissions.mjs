@@ -7,7 +7,7 @@ import React from "react";
 import * as jsx from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { newestRecognitionFirst } from "../src/lib/community/recognition-date.ts";
-import { parentCertificateStyle } from "../src/lib/community/parent-certificate-style.ts";
+import { PARENT_WEEKLY_BADGE_KEYS, parentCertificateStyle } from "../src/lib/community/parent-certificate-style.ts";
 
 function load(path, dependencies = {}) {
   const exports = {};
@@ -92,7 +92,7 @@ test("Mehran's obsolete Arabic classes cannot trigger his reminder", async () =>
 
 function mumFixture(email, role = "TEACHER", allLinks) {
   let actor = { id: "creator", role, email, status: "ACTIVE" };
-  let dashboardReads = 0; const writes = []; let eligibleStudents = [{ id: "amna", name: "Amna Ali" }];
+  let dashboardReads = 0; const writes = [], recent = []; let eligibleStudents = [{ id: "amna", name: "Amna Ali" }];
   const links = allLinks ?? (role === "COMMUNICATIONS" ? [{ parentId: "mum", studentId: "amna", parent: { id: "mum", user: { firstName: "Mother", lastName: "Ali", email: "mum@example.test" } }, student: { displayName: "Amna Ali", user: { firstName: "Amna" }, houseMembership: { qabilaGroup: "Qabila Banu Makhzum" } } }] : []);
   const empty = () => null;
   const parentRecognition = load("src/lib/community/parent-recognition.ts", {
@@ -102,10 +102,11 @@ function mumFixture(email, role = "TEACHER", allLinks) {
   });
   const { ParentCertificateTypePicker } = load("src/components/dashboard/teacher/ParentCertificateTypePicker.tsx", {
     "next/image": { default: empty },
-    "@/lib/community/parent-certificate-style": { parentCertificateStyle },
+    "@/lib/community/parent-certificate-style": { PARENT_WEEKLY_BADGE_KEYS, parentCertificateStyle },
   });
   const { default: Page } = load("src/app/teacher/parent-recognition/page.tsx", {
     "@/lib/community/recognition-date": { newestRecognitionFirst },
+    "@/lib/community/parent-certificate-style": { PARENT_WEEKLY_BADGE_KEYS },
     "@/components/dashboard/teacher/ParentCertificateTypePicker": { ParentCertificateTypePicker },
     "@/components/dashboard/communications/CommunicationsCertificateFrame": { CommunicationsCertificateFrame: empty },
     "@/lib/teacher/weekly-certificate-parents": { getWeeklyCertificateParents: async () => {
@@ -133,16 +134,24 @@ function mumFixture(email, role = "TEACHER", allLinks) {
     "@/lib/auth/session": { getCurrentSession: async () => ({ user: actor }), getDashboardHome: () => "/" },
     "@/lib/community/parent-recognition": parentRecognition,
     "@/lib/community/point-awards": { pointDayKey: () => "2026-10-29" },
-    "@/lib/db": { db: { parentStudent: { findMany: async ({where}) => links.filter(link => where.studentId.in.includes(link.studentId)) }, parentRecognitionAward: { findMany: async () => [] } } },
+    "@/lib/db": { db: { teacherProfile: { findMany: async () => [{ id: "t1", user: { firstName: "Teacher", lastName: "One" } }], findFirst: async ({ where }) => where.id === "t1" ? { id: "t1", user: { firstName: "Teacher", lastName: "One" } } : null }, parentStudent: { findMany: async ({where}) => links.filter(link => where.studentId.in.includes(link.studentId)) }, parentRecognitionAward: {
+      findMany: async () => recent,
+      updateMany: async ({ where, data }) => {
+        const award = recent.find(award => award.id === where.id && award.teacherId && !award.revokedAt);
+        if (!award) return { count: 0 };
+        Object.assign(award, data);
+        return { count: 1 };
+      },
+    } } },
     "@/lib/teacher/dashboard": { getTeacherDashboardData: async () => { dashboardReads++; return { rosters: [] }; } },
     "@/lib/teacher/nav": { getTeacherNavItems: () => [] },
   });
-  return { Page: () => Page({}), writes, setEligibleStudents: value => { eligibleStudents = value; }, dashboardReads: () => dashboardReads, setActor: value => { actor = value; } };
+  return { Page: () => Page({}), writes, recent, setEligibleStudents: value => { eligibleStudents = value; }, dashboardReads: () => dashboardReads, setActor: value => { actor = value; } };
 }
-function findForm(node) {
+function findForm(node, action) {
   if (!node || typeof node !== "object") return null;
-  if (node.type === "form") return node;
-  for (const child of [node.props?.children].flat(Infinity)) { const result = findForm(child); if (result) return result; }
+  if (node.type === "form" && (!action || node.props.action.name === action)) return node;
+  for (const child of [node.props?.children].flat(Infinity)) { const result = findForm(child, action); if (result) return result; }
   return null;
 }
 test("Mum certificate page rejects other teachers before loading private roster data", async () => {
@@ -164,7 +173,7 @@ test('Maliha creates a Mum certificate in Communications without any teaching ro
   const tree = await f.Page();
   assert.equal(f.dashboardReads(), 0);
   const form = new FormData();
-  for (const [key,value] of Object.entries({ parentId: 'mum', badgeKey: 'MUM_OF_WEEK', evidence: 'Supporting her children with kindness.', featuredWeek: '2026-10-26' })) form.set(key,value);
+  for (const [key,value] of Object.entries({ recipient: 'parent:mum', badgeKey: 'MUM_OF_WEEK', evidence: 'Supporting her children with kindness.', featuredWeek: '2026-10-26' })) form.set(key,value);
   await assert.rejects(findForm(tree).props.action(form), /communications\/parent-recognition\?awarded/);
   assert.equal(f.writes.length, 1); assert.equal(f.writes[0].awardedByUserId, 'creator');
   assert.equal(f.writes[0].recipientName, 'Mother');
@@ -181,7 +190,7 @@ test('the parent certificate picker offers Guardian of the Week and the form sav
   const html = renderToStaticMarkup(React.createElement('div', null, form.props.children));
   assert.match(html, /value="GUARDIAN_OF_WEEK">Guardian of the Week/);
   const data = new FormData();
-  for (const [key, value] of Object.entries({ parentId: 'mum', badgeKey: 'GUARDIAN_OF_WEEK', recipientName: 'Guardian Ali', evidence: 'Guiding his family with kindness.', featuredWeek: '2026-10-26' })) data.set(key, value);
+  for (const [key, value] of Object.entries({ recipient: 'parent:mum', badgeKey: 'GUARDIAN_OF_WEEK', recipientName: 'Guardian Ali', evidence: 'Guiding his family with kindness.', featuredWeek: '2026-10-26' })) data.set(key, value);
   await assert.rejects(form.props.action(data), /communications\/parent-recognition\?awarded/);
   assert.equal(f.writes[0].badgeKey, 'GUARDIAN_OF_WEEK');
   assert.equal(f.writes[0].title, 'Guardian of the Week');
@@ -189,11 +198,36 @@ test('the parent certificate picker offers Guardian of the Week and the form sav
   assert.equal(f.writes[0].pointsStudentId, undefined);
 });
 
+for (const badgeKey of ["MUM_OF_WEEK", "GUARDIAN_OF_WEEK"]) test(`an active teacher can receive ${badgeKey} with an entered display name`, async () => {
+  const f = mumFixture("emancheman413@gmail.com", "COMMUNICATIONS");
+  const form = findForm(await f.Page());
+  assert.match(renderToStaticMarkup(React.createElement("div", null, form.props.children)), /value="teacher:t1">Teacher One/);
+  const data = new FormData();
+  for (const [key, value] of Object.entries({ recipient: "teacher:t1", badgeKey, recipientName: "Teacher Name for Print", evidence: "Encouraging learners every week.", featuredWeek: "2026-10-26" })) data.set(key, value);
+  await assert.rejects(form.props.action(data), /communications\/parent-recognition\?awarded/);
+  assert.equal(f.writes[0].teacherId, "t1");
+  assert.equal(f.writes[0].parentId, undefined);
+  assert.equal(f.writes[0].recipientName, "Teacher Name for Print");
+});
+
+test("editing a teacher certificate name persists the normalized text without changing the teacher", async () => {
+  const f = mumFixture("emancheman413@gmail.com", "COMMUNICATIONS");
+  f.recent.push({ id: "award", teacherId: "t1", awardedAt: new Date(), recipientName: "Old Name", certificateCode: "code" });
+  const edit = findForm(await f.Page(), "rename");
+  assert.ok(edit);
+  const data = new FormData();
+  data.set("awardId", "award");
+  data.set("recipientName", "  New   Display Name  ");
+  await assert.rejects(edit.props.action(data), /renamed=1/);
+  assert.equal(f.recent[0].recipientName, "New Display Name");
+  assert.equal(f.recent[0].teacherId, "t1");
+});
+
 test('a stale Mum form rejects a family whose child is no longer eligible', async () => {
   const f = mumFixture('emancheman413@gmail.com', 'COMMUNICATIONS');
   const tree = await f.Page(); f.setEligibleStudents([]);
   const form = new FormData();
-  for (const [key,value] of Object.entries({ parentId: 'mum', badgeKey: 'MUM_OF_WEEK', evidence: 'Supporting her children with kindness.', featuredWeek: '2026-10-26' })) form.set(key,value);
+  for (const [key,value] of Object.entries({ recipient: 'parent:mum', badgeKey: 'MUM_OF_WEEK', evidence: 'Supporting her children with kindness.', featuredWeek: '2026-10-26' })) form.set(key,value);
   await assert.rejects(findForm(tree).props.action(form), /error=/);
   assert.equal(f.writes.length, 0);
 });
@@ -204,7 +238,7 @@ for (const [email, role] of [['umm.abdissamee@gmail.com','TEACHER'], ['mehranraz
   f.setEligibleStudents([{id:'amna',name:'Amna Ali'},{id:'laiba',name:'Laiba'}]);
   const tree = await f.Page();
   const html = renderToStaticMarkup(findForm(tree));
-  for (const id of ['mother','father','anum']) assert.match(html,new RegExp('value="'+id+'"'));
-  assert.equal((html.match(/value="mother"/g)||[]).length,1);
+  for (const id of ['mother','father','anum']) assert.match(html,new RegExp('value="parent:'+id+'"'));
+  assert.equal((html.match(/value="parent:mother"/g)||[]).length,1);
   assert.doesNotMatch(html,/pending-parent/);
 });

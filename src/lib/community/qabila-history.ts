@@ -18,7 +18,7 @@ type RawEvent = { id: string; studentId: string; points: number | bigint; reason
 
 export type ContributionActivity = "all" | "certificates";
 function activityFilter(activity: ContributionActivity) {
-  return activity === "certificates" ? Prisma.sql`WHERE sourceType IN ('RECOGNITION_MUMIN_OF_WEEK', 'PARENT_RECOGNITION_MUM_OF_WEEK')` : Prisma.sql``;
+  return activity === "certificates" ? Prisma.sql`WHERE sourceType IN ('RECOGNITION_MUMIN_OF_WEEK', 'PARENT_RECOGNITION_MUM_OF_WEEK', 'TEACHER_WEEKLY_CERTIFICATE')` : Prisma.sql``;
 }
 
 export function activityLabel(source: string, reason: string) {
@@ -36,6 +36,7 @@ export function activityLabel(source: string, reason: string) {
   if (source.includes("HOMEWORK")) return "Homework completed";
   if (source === "RECOGNITION_MUMIN_OF_WEEK") return "Mumin of the Week certificate";
   if (source === "PARENT_RECOGNITION_MUM_OF_WEEK") return "Mum of the Week certificate";
+  if (source === "TEACHER_WEEKLY_CERTIFICATE") return "Teacher weekly certificate";
   if (source.includes("RECOGNITION") || source.includes("CROSS_HOUSE")) return "Character badge or recognition";
   return "Class activity or points adjustment";
 }
@@ -133,7 +134,7 @@ export async function readContributionEvents(members: Array<{ id: string; name: 
   const family = (row: RawEvent): { familyName?: string; familyLabel?: "Mother" | "Parent" | "Parents" } => {
     if (row.sourceType === "PARENT_RECOGNITION_MUM_OF_WEEK") {
       const award = mumAwards.find(award => award.id === mumCredits.find(credit => credit.id === row.id)?.sourceId);
-      const name = award && (award.recipientName?.trim() || fullName(award.parent.user));
+      const name = award && (award.recipientName?.trim() || (award.parent && fullName(award.parent.user)));
       return name ? { familyName: name, familyLabel: "Mother" } : {};
     }
     if (row.sourceType !== "RECOGNITION_MUMIN_OF_WEEK") return {};

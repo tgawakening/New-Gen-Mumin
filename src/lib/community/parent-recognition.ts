@@ -11,15 +11,20 @@ export const MUM_CHARACTER_BADGES = [
   { key: "CONSISTENT_SUPPORTER_MUM", title: "The Consistent Supporter", description: "Reliably supports learning, attendance, communication, and steady growth." },
 ] as const;
 
-export async function awardParentRecognition(input: { parentId: string; badgeKey: string; evidence: string; recipientName?: string; awardedByUserId: string; sourceId: string; featuredWeek?: string; studentIdForPoints?: string }) {
+type AwardRecipient = { parentId: string; teacherId?: never } | { teacherId: string; parentId?: never };
+
+export async function awardParentRecognition(input: AwardRecipient & { badgeKey: string; evidence: string; recipientName?: string; awardedByUserId: string; sourceId: string; featuredWeek?: string; studentIdForPoints?: string }) {
   const badge = MUM_CHARACTER_BADGES.find((item) => item.key === input.badgeKey);
   if (!badge) throw new Error("Choose an approved parent or guardian recognition.");
   let award;
   try {
-    award = await db.parentRecognitionAward.create({ data: { parentId: input.parentId, pointsStudentId: input.studentIdForPoints, badgeKey: badge.key, title: badge.title, description: badge.description, evidence: input.evidence, recipientName: input.recipientName, awardedByUserId: input.awardedByUserId, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false } });
+    award = await db.parentRecognitionAward.create({ data: { parentId: input.parentId, teacherId: input.teacherId, pointsStudentId: input.studentIdForPoints, badgeKey: badge.key, title: badge.title, description: badge.description, evidence: input.evidence, recipientName: input.recipientName, awardedByUserId: input.awardedByUserId, sourceId: input.sourceId, featuredWeek: input.featuredWeek, isPublic: false } });
   } catch (error) {
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
-    const existing = await db.parentRecognitionAward.findUnique({ where: { parentId_badgeKey_sourceId: { parentId: input.parentId, badgeKey: badge.key, sourceId: input.sourceId } } });
+    const key = { badgeKey: badge.key, sourceId: input.sourceId };
+    const existing = await db.parentRecognitionAward.findUnique({ where: input.teacherId !== undefined
+      ? { teacherId_badgeKey_sourceId: { ...key, teacherId: input.teacherId } }
+      : { parentId_badgeKey_sourceId: { ...key, parentId: input.parentId } } });
     if (!existing) throw error;
     award = await db.parentRecognitionAward.update({
       where: { id: existing.id },
