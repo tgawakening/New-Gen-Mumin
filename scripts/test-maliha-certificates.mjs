@@ -6,6 +6,8 @@ import ts from 'typescript';
 import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parentCertificateStyle } from '../src/lib/community/parent-certificate-style.ts';
+import { recognitionDate } from '../src/lib/community/recognition-date.ts';
 
 function load(file, dependencies = {}) {
   const exports = {};
@@ -78,18 +80,28 @@ function find(node, type) {
 test('private Mum certificate preview permits Maliha and displays Sister Saba in exported artwork', async () => {
   const actor = { ...maliha };
   const award = { id: 'mum-award', parent: { userId: 'mother', user: { firstName: 'Mother', lastName: 'Ali' } }, isPublic: false, revokedAt: null, awardedByUserId: 'maliha', awardedAt: new Date(), recipientName: 'Mother Ali', title: 'Mum of the Week', evidence: 'Supporting her children', certificateCode: 'code' };
-  const Certificate = () => null;
+  const Certificate = () => null, Actions = () => null;
   const page = load('src/app/parent-certificates/[code]/page.tsx', {
+    '@/lib/community/parent-certificate-style': { parentCertificateStyle },
+    '@/lib/community/recognition-date': { recognitionDate },
     '@/lib/teacher/recognition-permissions': permission,
     '@/components/dashboard/RecognitionCertificate': { RecognitionCertificate: Certificate },
-    '@/components/dashboard/CertificateActions': { CertificateActions: () => null },
+    '@/components/dashboard/CertificateActions': { CertificateActions: Actions },
     '@/lib/community/recognition-week': { recognitionWeekLabel: value => value },
     'next/navigation': navigation,
     '@/lib/auth/session': { getCurrentSession: async () => ({ user: actor }) },
     '@/lib/db': { db: { parentRecognitionAward: { findUnique: async () => award }, user: { findUnique: async () => ({ ...maliha, firstName: 'Maliha', lastName: '' }) } } },
   }).default;
   const render = () => page({ params: Promise.resolve({ code: 'code' }) });
-  assert.equal(find(await render(), Certificate).props.teacher, 'Sister Saba');
+  const mum = find(await render(), Certificate).props;
+  assert.equal(mum.teacher, 'Sister Saba');
+  assert.equal(mum.kind, 'mum');
+  assert.equal(mum.title, 'Mum of the Week');
+  Object.assign(award, { badgeKey: 'GUARDIAN_OF_WEEK', title: 'Guardian of the Week', recipientName: 'Guardian Ali' });
+  const tree = await render();
+  assert.equal(find(tree, Certificate).props.kind, 'guardian');
+  assert.equal(find(tree, Certificate).props.title, 'Guardian of the Week');
+  assert.equal(find(tree, Actions).props.filename, 'Guardian Ali Guardian of the Week');
   actor.status = 'SUSPENDED'; await assert.rejects(render(), /not found/);
   actor.status = 'ACTIVE'; actor.email = 'other@example.test'; await assert.rejects(render(), /not found/);
 });

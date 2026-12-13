@@ -38,6 +38,21 @@ function fixture({ parent = false, allowed = true, published = false, delegate =
   return { ...exports, db, award, student, actor: user, links, ledger, notices, emails, locks, input: { userId: 'teacher', awardId: 'award', parent, isPublic: true } };
 }
 
+test('publishing a Guardian certificate notifies the family without applying Mum points', async () => {
+  const f = fixture({ parent: true });
+  Object.assign(f.award, { badgeKey: 'GUARDIAN_OF_WEEK', title: 'Guardian of the Week' });
+  await f.setCertificatePublication(f.input);
+  await f.setCertificatePublication(f.input);
+  assert.equal(f.award.isPublic, true);
+  assert.equal(f.ledger.size, 0);
+  assert.equal(f.notices.length, 1);
+  assert.match(f.notices[0].title, /Guardian of the Week/);
+  assert.equal(f.emails.length, 1);
+  await f.setCertificatePublication({ ...f.input, isPublic: false });
+  assert.equal(f.award.isPublic, false);
+  assert.equal(f.notices.length, 0);
+});
+
 for (const parent of [false, true]) {
   test(`${parent ? 'Mum' : 'Mumin'} missing public credit is repaired without resending notices; long reasons fit the ledger`, async () => {
     const f = fixture({ parent, published: true }); f.ledger.clear(); f.award.evidence = 'Excellent effort '.repeat(15);

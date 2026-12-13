@@ -6,6 +6,8 @@ import ts from "typescript";
 import React from "react";
 import * as jsx from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
+import { newestRecognitionFirst } from "../src/lib/community/recognition-date.ts";
+import { parentCertificateStyle } from "../src/lib/community/parent-certificate-style.ts";
 
 function load(path, dependencies = {}) {
   const exports = {};
@@ -93,7 +95,18 @@ function mumFixture(email, role = "TEACHER", allLinks) {
   let dashboardReads = 0; const writes = []; let eligibleStudents = [{ id: "amna", name: "Amna Ali" }];
   const links = allLinks ?? (role === "COMMUNICATIONS" ? [{ parentId: "mum", studentId: "amna", parent: { id: "mum", user: { firstName: "Mother", lastName: "Ali", email: "mum@example.test" } }, student: { displayName: "Amna Ali", user: { firstName: "Amna" }, houseMembership: { qabilaGroup: "Qabila Banu Makhzum" } } }] : []);
   const empty = () => null;
+  const parentRecognition = load("src/lib/community/parent-recognition.ts", {
+    "server-only": {},
+    "@prisma/client": {},
+    "@/lib/db": { db: { parentRecognitionAward: { create: async ({ data }) => { writes.push(data); return { id: "award", certificateCode: "code" }; } } } },
+  });
+  const { ParentCertificateTypePicker } = load("src/components/dashboard/teacher/ParentCertificateTypePicker.tsx", {
+    "next/image": { default: empty },
+    "@/lib/community/parent-certificate-style": { parentCertificateStyle },
+  });
   const { default: Page } = load("src/app/teacher/parent-recognition/page.tsx", {
+    "@/lib/community/recognition-date": { newestRecognitionFirst },
+    "@/components/dashboard/teacher/ParentCertificateTypePicker": { ParentCertificateTypePicker },
     "@/components/dashboard/communications/CommunicationsCertificateFrame": { CommunicationsCertificateFrame: empty },
     "@/lib/teacher/weekly-certificate-parents": { getWeeklyCertificateParents: async () => {
       const parents = new Map();
@@ -118,7 +131,7 @@ function mumFixture(email, role = "TEACHER", allLinks) {
     "@/components/dashboard/teacher/TeacherDashboardFrame": { TeacherDashboardFrame: empty, TeacherMetricGrid: empty, TeacherSection: empty },
     "@/components/dashboard/teacher/TeacherRewardWorkspaceTabs": { TeacherRewardWorkspaceTabs: empty },
     "@/lib/auth/session": { getCurrentSession: async () => ({ user: actor }), getDashboardHome: () => "/" },
-    "@/lib/community/parent-recognition": { MUM_CHARACTER_BADGES: [{ key: "MUM_OF_WEEK", title: "Mum of the Week" }], awardParentRecognition: async input => { writes.push(input); return { id: "award", certificateCode: "code" }; } },
+    "@/lib/community/parent-recognition": parentRecognition,
     "@/lib/community/point-awards": { pointDayKey: () => "2026-10-29" },
     "@/lib/db": { db: { parentStudent: { findMany: async ({where}) => links.filter(link => where.studentId.in.includes(link.studentId)) }, parentRecognitionAward: { findMany: async () => [] } } },
     "@/lib/teacher/dashboard": { getTeacherDashboardData: async () => { dashboardReads++; return { rosters: [] }; } },
@@ -159,6 +172,21 @@ test('Maliha creates a Mum certificate in Communications without any teaching ro
   f.setActor({ id: 'creator', role: 'COMMUNICATIONS', email: 'emancheman413@gmail.com', status: 'SUSPENDED' });
   await assert.rejects(findForm(tree).props.action(form), /auth\/login/);
   assert.equal(f.writes.length, 1);
+});
+
+test('the parent certificate picker offers Guardian of the Week and the form saves its own award type', async () => {
+  const f = mumFixture('emancheman413@gmail.com', 'COMMUNICATIONS');
+  const tree = await f.Page();
+  const form = findForm(tree);
+  const html = renderToStaticMarkup(React.createElement('div', null, form.props.children));
+  assert.match(html, /value="GUARDIAN_OF_WEEK">Guardian of the Week/);
+  const data = new FormData();
+  for (const [key, value] of Object.entries({ parentId: 'mum', badgeKey: 'GUARDIAN_OF_WEEK', recipientName: 'Guardian Ali', evidence: 'Guiding his family with kindness.', featuredWeek: '2026-10-26' })) data.set(key, value);
+  await assert.rejects(form.props.action(data), /communications\/parent-recognition\?awarded/);
+  assert.equal(f.writes[0].badgeKey, 'GUARDIAN_OF_WEEK');
+  assert.equal(f.writes[0].title, 'Guardian of the Week');
+  assert.equal(f.writes[0].recipientName, 'Guardian Ali');
+  assert.equal(f.writes[0].pointsStudentId, undefined);
 });
 
 test('a stale Mum form rejects a family whose child is no longer eligible', async () => {

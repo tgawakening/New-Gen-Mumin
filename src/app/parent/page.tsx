@@ -1,6 +1,7 @@
 import { FeeFreeAccessNotice } from "@/components/dashboard/family/FeeFreeAccessNotice";
 import { Suspense } from "react";
 import { weeklyRecognitionFilter } from "@/lib/community/recognition-week";
+import { PARENT_WEEKLY_BADGE_KEYS } from "@/lib/community/parent-certificate-style";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -122,7 +123,7 @@ export default async function ParentDashboardPage({ searchParams }: PageProps) {
   }
 
   const parentProfileId = dashboard.parentProfile.id;
-  const parentAwardResult = await loadOptionalDashboardSection("parent recognition", () => db.parentRecognitionAward.findFirst({ where: { parentId: parentProfileId, ...weeklyRecognitionFilter("MUM_OF_WEEK") }, orderBy: { awardedAt: "desc" }, select: { certificateCode: true, title: true, evidence: true, awardedAt: true, recipientName: true } }), null);
+  const parentAwardResult = await loadOptionalDashboardSection("parent recognition", () => db.parentRecognitionAward.findFirst({ where: { parentId: parentProfileId, ...weeklyRecognitionFilter("MUM_OF_WEEK"), badgeKey: { in: [...PARENT_WEEKLY_BADGE_KEYS] } }, orderBy: { awardedAt: "desc" }, select: { certificateCode: true, title: true, evidence: true, awardedAt: true, recipientName: true } }), null);
   const latestParentAward = parentAwardResult.data;
   const params = searchParams ? await searchParams : {};
   const selectedChild =
