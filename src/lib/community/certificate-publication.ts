@@ -1,4 +1,4 @@
-import { canonicalQabilaName } from "./qabilas";
+import { canonicalQabilaName, LEGACY_QABILA_NAMES, QABILA_NAMES, QABILA_PROFILES } from "./qabilas";
 import "server-only";
 import { getWeeklyCertificateParents } from "@/lib/teacher/weekly-certificate-parents";
 import { db } from "@/lib/db";
@@ -20,17 +20,19 @@ export async function setCertificatePublication(input: { userId: string; awardId
       : await tx.recognitionAward.findUnique({ where: { id: input.awardId }, include: { additionalRecipients: true } });
     if (!award || award.revokedAt || (!input.parent && award.badgeKey !== "MUMIN_OF_WEEK")) throw new Error("Weekly certificate not found.");
     const href = `${input.parent ? "/parent-certificates" : "/certificates"}/${award.certificateCode}`;
-    const sourceType = input.parent ? "PARENT_RECOGNITION_MUM_OF_WEEK" : "RECOGNITION_MUMIN_OF_WEEK";
+    const teacherId = "teacherId" in award ? award.teacherId : null;
+    const sourceType = teacherId ? "TEACHER_WEEKLY_CERTIFICATE" : input.parent ? "PARENT_RECOGNITION_MUM_OF_WEEK" : "RECOGNITION_MUMIN_OF_WEEK";
     const changed = award.isPublic !== input.isPublic;
     if (input.parent) await tx.parentRecognitionAward.update({ where: { id: award.id }, data: { isPublic: input.isPublic } });
     else await tx.recognitionAward.update({ where: { id: award.id }, data: { isPublic: input.isPublic } });
     if (!input.isPublic) {
-      const legacyParent = input.parent && "parentId" in award ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, select: { userId: true } }) : null;
-      await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
+      const legacyParent = "parentId" in award && award.parentId ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, select: { userId: true } }) : null;
+      await tx.housePointLedger.deleteMany({ where: { sourceType: input.parent ? { in: ["PARENT_RECOGNITION_MUM_OF_WEEK", "TEACHER_WEEKLY_CERTIFICATE"] } : sourceType, sourceId: award.id } });
       await tx.notification.deleteMany({ where: { OR: [{ href }, { href: `/badges/${award.certificateCode}` }, ...(legacyParent && award.evidence ? [{ userId: legacyParent.userId, href: "/parent/rewards", body: { contains: award.evidence } }] : []), { href: { startsWith: `/teacher/recognition?award=${encodeURIComponent(award.id)}&` } }] } });
       return { changed, award, recipients: [], href };
     }
-    const parent = input.parent && "parentId" in award ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, include: { user: true } }) : null;
+    const parent = "parentId" in award && award.parentId ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, include: { user: true } }) : null;
+    const teacher = teacherId ? await tx.teacherProfile.findUnique({ where: { id: teacherId }, include: { user: true } }) : null;
     const family = parent ? eligibleFamilies.find(candidate => candidate.id === parent.id) : null;
     const familyStudents = parent && family ? await tx.studentProfile.findMany({ where: { id: { in: family.children.map(child => child.id) } }, include: { houseMembership: true } }) : [];
     const links = familyStudents.map(student => ({ studentId: student.id, student }));
@@ -41,7 +43,24 @@ export async function setCertificatePublication(input: { userId: string; awardId
     const extraStudents = extraIds.length ? await tx.studentProfile.findMany({ where: { id: { in: extraIds } }, include: { user: true, houseMembership: true, parents: { include: { parent: { include: { user: true } } } } } }) : [];
     const students = [...new Map([student, secondStudent, ...extraStudents].filter((child): child is NonNullable<typeof student> => child !== null).map(child => [child.id, child])).values()];
     const childShares = new Map(mumCertificateShares(students.map(student => ({ studentId: student.id, student }))).map(share => [share.studentId, share.points]));
-    if (input.parent && award.badgeKey === "MUM_OF_WEEK") {
+    if (teacher) {
+      const rooms = await tx.communityRoom.findMany({
+        where: { type: "PROJECT_TEAM", isActive: true, title: { in: [...QABILA_NAMES, ...LEGACY_QABILA_NAMES] }, supervisors: { some: { userId: teacher.userId } } },
+        select: { title: true },
+      });
+      const qabilas = [...new Set(rooms.flatMap(room => canonicalQabilaName(room.title) ?? []))];
+      const qabila = qabilas.length === 1 ? qabilas[0] : null;
+      const members = qabila ? await tx.houseMembership.findMany({
+        where: { qabilaGroup: { in: [qabila, ...QABILA_PROFILES[qabila].legacyNames] }, student: { user: { status: "ACTIVE" } } },
+        select: { studentId: true, houseId: true, qabilaGroup: true },
+      }) : [];
+      const shares = mumCertificateShares(members.map(membership => ({ studentId: membership.studentId, student: { houseMembership: membership } })));
+      await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
+      if (shares.length) await tx.housePointLedger.createMany({ data: shares.filter(share => share.points > 0).map(share => ({
+        ...share, sourceType, sourceId: award.id, awardedAt: award.awardedAt,
+        reason: `${award.title}: ${award.recipientName || teacher.user.firstName} (${qabila})`.slice(0, 191),
+      })) });
+    } else if (parent && award.badgeKey === "MUM_OF_WEEK") {
       const shares = mumCertificateShares(links);
       if (!family || !links.length || links.length !== family.children.length || links.some(link => !canonicalQabilaName(link.student.houseMembership?.qabilaGroup))) throw new Error("Assign every linked child to a Qabila before publishing this Mum certificate. Its 150 points cannot be shared yet.");
       await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
@@ -56,7 +75,8 @@ export async function setCertificatePublication(input: { userId: string; awardId
       await tx.housePointLedger.deleteMany({ where: { sourceType, sourceId: award.id } });
       await tx.housePointLedger.createMany({ data: students.map(child => ({ studentId: child.id, houseId: child.houseMembership!.houseId, sourceType, sourceId: award.id, points: childShares.get(child.id) ?? 0, reason: `${award.title}: ${award.evidence || "Weekly recognition"}`.slice(0, 191), awardedAt: award.awardedAt })) });
     }
-    const recipientList = parent ? [{ userId: parent.userId, email: parent.user.email, name: award.recipientName || parent.user.firstName, pointsBonus: 150 }]
+    const recipient = teacher ?? parent;
+    const recipientList = recipient ? [{ userId: recipient.userId, email: recipient.user.email, name: award.recipientName || recipient.user.firstName, pointsBonus: parent ? 150 : 0 }]
       : students.flatMap(child => {
         const pointsBonus = childShares.get(child.id) ?? 0;
         return [{ userId: child.userId, email: child.user.email, name: child.displayName || child.user.firstName, pointsBonus }, ...child.parents.map(link => ({ userId: link.parent.userId, email: link.parent.user.email, name: link.parent.user.firstName, pointsBonus }))];

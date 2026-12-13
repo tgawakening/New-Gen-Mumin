@@ -9,7 +9,7 @@ const db = new PrismaClient({ datasources: { db: { url } } });
 try {
   const [mumin, mum] = await Promise.all([
     db.recognitionAward.findMany({ where: { badgeKey: 'MUMIN_OF_WEEK' }, select: { id: true, studentId: true, secondStudentId: true, additionalRecipients: { select: { studentId: true } }, featuredWeek: true, isPublic: true, revokedAt: true, awardedAt: true } }),
-    db.parentRecognitionAward.findMany({ where: { badgeKey: 'MUM_OF_WEEK' }, select: { id: true, parentId: true, pointsStudentId: true, featuredWeek: true, isPublic: true, revokedAt: true, awardedAt: true } }),
+    db.parentRecognitionAward.findMany({ where: { badgeKey: 'MUM_OF_WEEK', parentId: { not: null } }, select: { id: true, parentId: true, pointsStudentId: true, featuredWeek: true, isPublic: true, revokedAt: true, awardedAt: true } }),
   ]);
   const ids = [...mumin, ...mum].map(award => award.id);
   const [credits, families] = await Promise.all([

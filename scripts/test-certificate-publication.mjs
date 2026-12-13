@@ -53,6 +53,36 @@ test('publishing a Guardian certificate notifies the family without applying Mum
   assert.equal(f.notices.length, 0);
 });
 
+for (const [rooms, expectedPoints] of [
+  [["Qabila Banu Asad", "Boys Qabila B"], 150],
+  [[], 0],
+  [["Qabila Banu Asad", "Qabila Banu Hashim"], 0],
+]) {
+  test(`teacher certificates credit ${expectedPoints} points with assigned rooms ${rooms.join(", ") || "(none)"}`, async () => {
+    const f = fixture({ parent: true });
+    Object.assign(f.award, { parentId: null, teacherId: "recipient", badgeKey: "GUARDIAN_OF_WEEK", title: "Guardian of the Week", recipientName: "Teacher Display Name" });
+    f.db.teacherProfile = { findUnique: async () => ({ userId: "recipient-user", user: { firstName: "Teacher", email: "teacher@example.com" } }) };
+    f.db.communityRoom = { findMany: async ({ where }) => {
+      assert.equal(where.supervisors.some.userId, "recipient-user");
+      return rooms.map(title => ({ title }));
+    } };
+    f.db.houseMembership = { findMany: async ({ where }) => {
+      assert.equal(where.qabilaGroup.in[0], "Qabila Banu Asad");
+      return ["a", "b", "c", "d"].map(studentId => ({ studentId, qabilaGroup: "Qabila Banu Asad", houseId: "house" }));
+    } };
+    await f.setCertificatePublication(f.input);
+    await f.setCertificatePublication(f.input);
+    const points = [...f.ledger.values()];
+    assert.equal(points.reduce((total, row) => total + row.points, 0), expectedPoints);
+    if (expectedPoints) assert.deepEqual(points.map(row => row.points), [38, 38, 37, 37]);
+    assert.equal(f.notices.length, 1);
+    assert.equal(f.notices[0].userId, "recipient-user");
+    assert.equal(f.emails[0].recipientName, "Teacher Display Name");
+    await f.setCertificatePublication({ ...f.input, isPublic: false });
+    assert.equal(f.ledger.size, 0);
+  });
+}
+
 for (const parent of [false, true]) {
   test(`${parent ? 'Mum' : 'Mumin'} missing public credit is repaired without resending notices; long reasons fit the ledger`, async () => {
     const f = fixture({ parent, published: true }); f.ledger.clear(); f.award.evidence = 'Excellent effort '.repeat(15);

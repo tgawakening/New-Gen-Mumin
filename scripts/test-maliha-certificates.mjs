@@ -104,6 +104,11 @@ test('private Mum certificate preview permits Maliha and displays Sister Saba in
   assert.equal(find(tree, Actions).props.filename, 'Guardian Ali Guardian of the Week');
   actor.status = 'SUSPENDED'; await assert.rejects(render(), /not found/);
   actor.status = 'ACTIVE'; actor.email = 'other@example.test'; await assert.rejects(render(), /not found/);
+  Object.assign(award, { parent: null, teacher: { userId: 'recipient-teacher', user: { firstName: 'Teacher', lastName: 'Account' } }, recipientName: 'Corrected Teacher Name', isPublic: true });
+  Object.assign(actor, { id: 'recipient-teacher', role: 'TEACHER' });
+  assert.equal(find(await render(), Certificate).props.name, 'Corrected Teacher Name');
+  actor.id = 'other-teacher';
+  await assert.rejects(render(), /not found/);
 });
 
 test('Maliha dashboard shows both certificate entry links; other Communications accounts do not', async () => {
