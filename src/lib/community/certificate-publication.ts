@@ -6,7 +6,7 @@ import { validRecognitionWeek } from "./recognition-week";
 import { certificateGroupSuffix } from "./weekly-certificate-recipients";
 import { getWeeklyCertificateParents } from "@/lib/teacher/weekly-certificate-parents";
 import { db } from "@/lib/db";
-import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
+import { canAwardWeeklyCertificates, canManageWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
 import { sendRecognitionEarnedEmail, sendParentRecognitionEmail } from "@/lib/email/notifications";
 import { mumCertificateShares } from "@/lib/community/mum-certificate-points";
 
@@ -75,7 +75,7 @@ type CertificateEdit = { userId: string; awardId: string; parent: boolean; recip
 // change its recipients/visibility, or re-credit its existing Qabila allocation.
 export async function editWeeklyCertificate(input: CertificateEdit) {
   const actor = await db.user.findUnique({ where: { id: input.userId } });
-  if (!actor || !canAwardWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
+  if (!actor || !canManageWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
   const evidence = input.evidence.trim();
   const recipientName = input.recipientName.trim().replace(/\s+/g, " ");
   if (evidence.length < 12 || evidence.length > 240) throw new Error("Enter a reason of 12 to 240 characters.");
@@ -126,7 +126,7 @@ export async function editWeeklyCertificate(input: CertificateEdit) {
 // Generic legacy notices without a certificate link are not reliably attributable.
 export async function deleteWeeklyCertificate(input: { userId: string; awardId: string; parent: boolean }) {
   const actor = await db.user.findUnique({ where: { id: input.userId } });
-  if (!actor || !canAwardWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
+  if (!actor || !canManageWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
   await db.$transaction(async tx => {
     if (input.parent) {
       await tx.$queryRaw`SELECT id FROM ParentRecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
@@ -242,4 +242,5 @@ export async function hideAllWeeklyCertificates(userId: string) {
   for (const award of students) await setCertificatePublication({ userId, awardId: award.id, parent: false, isPublic: false });
   for (const award of parents) await setCertificatePublication({ userId, awardId: award.id, parent: true, isPublic: false });
 }
+
 
