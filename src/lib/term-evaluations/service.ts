@@ -118,6 +118,22 @@ export function canEditEvaluation(campaign: { status: string; deadline: Date }, 
   return campaign.status !== "DRAFT" && (Boolean(reopened) || campaign.status === "OPEN");
 }
 
+/** A campaign reminder is a task state, not an unread notification. */
+export async function teacherEvaluationNeedsAttention(userId: string) {
+  const campaign = await db.termEvaluationCampaign.findFirst({
+    where: { status: "OPEN" }, include: termInclude, orderBy: [{ term: { endDate: "desc" } }],
+  });
+  if (!campaign) return false;
+  const roster = await evaluationRoster(campaign.term, userId);
+  const teacherId = roster[0]?.teacherId;
+  if (!teacherId) return false;
+  const evaluations = await db.termEvaluation.findMany({
+    where: { campaignId: campaign.id, teacherId },
+    select: { id: true, teacherId: true, studentId: true, programId: true, status: true, updatedAt: true },
+  });
+  return !roster.some(row => evaluationForAssignment(row, evaluations)?.status === "SUBMITTED");
+}
+
 export async function teacherEvaluationData(userId: string, campaignId?: string) {
   const campaigns = await db.termEvaluationCampaign.findMany({
     where: { status: { not: "DRAFT" } }, include: termInclude, orderBy: [{ term: { endDate: "desc" } }],
