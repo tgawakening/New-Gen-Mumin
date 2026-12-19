@@ -103,7 +103,7 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
   return <div className="space-y-5">
     <section className="space-y-3 rounded-2xl border bg-white p-5">
       <h2 className="text-lg font-semibold">{term}</h2>
-      <p>Deadline {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Karachi" }).format(new Date(deadline))} PKT</p>
+      <p>Submission target: {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Karachi" }).format(new Date(deadline))} PKT. Submissions remain available until the campaign is closed.</p>
       <p>{rows.length} assigned · {completed} submitted · {drafts} drafts · {rows.filter(isPendingEvaluation).length} pending</p>
       <progress className="block w-full accent-[#22304a]" aria-label="Evaluation completion" value={completed} max={Math.max(1, rows.length)} />
       <div className="grid gap-3 sm:grid-cols-3">

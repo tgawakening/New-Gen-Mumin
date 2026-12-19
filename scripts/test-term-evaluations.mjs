@@ -109,6 +109,20 @@ test('draft reload, approved submission, private edits, withdrawal, replacement 
   assert.equal(f.revisions.length, 3);
 });
 
+test('submission target is advisory; only campaign closure blocks editing', async () => {
+  const f = fixture();
+  f.campaign.deadline = new Date('2000-01-01');
+  const row = (await f.service.teacherEvaluationData('user')).rows[0];
+  assert.equal(row.editable, true);
+  await f.service.saveTeacherEvaluation('user', { key: row.key, campaignId: 'campaign', version: 0, action: 'submit', answers: full });
+  assert.equal(f.stored().status, 'SUBMITTED');
+  f.campaign.status = 'CLOSED';
+  assert.equal(f.service.canEditEvaluation(f.campaign), false);
+  assert.equal(f.service.canEditEvaluation(f.campaign, true), true);
+  f.campaign.status = 'DRAFT';
+  assert.equal(f.service.canEditEvaluation(f.campaign, true), false);
+});
+
 test('questionnaire preserves blank drafts, validates submitted percentages and guards login destinations', () => {
   assert.equal(questions.validateEvaluation(questions.emptyEvaluation, false), null);
   assert.ok(questions.validateEvaluation(questions.emptyEvaluation, true));

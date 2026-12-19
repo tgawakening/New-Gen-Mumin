@@ -70,8 +70,9 @@ function assignmentKey(row: { teacherId: string; studentId: string; programId: s
   return JSON.stringify([row.teacherId, row.studentId, row.programId]);
 }
 
-export function canEditEvaluation(campaign: { status: string; deadline: Date }, reopened?: boolean, now = new Date()) {
-  return campaign.status !== "DRAFT" && (Boolean(reopened) || (campaign.status === "OPEN" && campaign.deadline > now));
+// The target date is advisory. Only campaign controls or individual reopening determine edit access.
+export function canEditEvaluation(campaign: { status: string; deadline: Date }, reopened?: boolean) {
+  return campaign.status !== "DRAFT" && (Boolean(reopened) || campaign.status === "OPEN");
 }
 
 export async function teacherEvaluationData(userId: string, campaignId?: string) {
@@ -115,7 +116,7 @@ export async function saveTeacherEvaluation(userId: string, input: {
       tx.termEvaluationCampaign.findUniqueOrThrow({ where: { id: campaign.id } }),
       tx.termEvaluation.findUnique({ where }),
     ]);
-    if (!canEditEvaluation(currentCampaign, previous?.reopened)) throw new Error("The campaign is closed or the deadline has passed.");
+    if (!canEditEvaluation(currentCampaign, previous?.reopened)) throw new Error("The campaign is closed.");
     if ((previous?.version ?? 0) !== input.version) throw new Error("This evaluation changed in another tab. Your edits are still here. Copy them before reloading.");
     if (input.action === "withdraw" && (!previous || previous.status === "WITHDRAWN")) throw new Error("There is no active evaluation to withdraw.");
     const status = input.action === "submit" ? "SUBMITTED" : input.action === "withdraw" ? "WITHDRAWN"

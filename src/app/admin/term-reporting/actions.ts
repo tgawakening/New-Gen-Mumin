@@ -33,11 +33,11 @@ export async function saveEvaluationCampaign(form: FormData) {
   const termId = String(form.get("termId") ?? "");
   const deadline = parseEvaluationDeadline(String(form.get("deadline") ?? ""));
   const term = await db.academicTerm.findUnique({ where: { id: termId }, select: { id: true } });
-  if (!term || !deadline) done("", "Choose an academic term and a valid Pakistan-time deadline.");
+  if (!term || !deadline) done("", "Choose an academic term and a valid Pakistan-time target date.");
   const campaign = await db.termEvaluationCampaign.upsert({
     where: { termId }, create: { termId, deadline }, update: { deadline },
   });
-  done(campaign.id, "Campaign deadline saved.");
+  done(campaign.id, "Campaign target date saved.");
 }
 
 export async function changeEvaluationCampaign(form: FormData) {
@@ -46,9 +46,9 @@ export async function changeEvaluationCampaign(form: FormData) {
   const status = form.get("status");
   if (status !== "OPEN" && status !== "CLOSED") done(id, "Invalid campaign status.");
   const result = await db.termEvaluationCampaign.updateMany({
-    where: { id, ...(status === "OPEN" ? { deadline: { gt: new Date() } } : {}) }, data: { status },
+    where: { id }, data: { status },
   });
-  done(id, result.count ? status === "OPEN" ? "Campaign published to teachers." : "Campaign closed." : "Set a future deadline before publishing.");
+  done(id, result.count ? status === "OPEN" ? "Campaign published to teachers." : "Campaign closed." : "Campaign unavailable.");
 }
 
 export async function reopenEvaluation(form: FormData) {
@@ -70,7 +70,7 @@ export async function remindEvaluationTeachers(form: FormData) {
   await requireAdministrator();
   const id = String(form.get("campaign") ?? "");
   const report = await adminEvaluationData(id);
-  if (!report || report.campaign.status !== "OPEN" || report.campaign.deadline <= new Date()) done(id, "Publish an open campaign before sending reminders.");
+  if (!report || report.campaign.status !== "OPEN") done(id, "Publish an open campaign before sending reminders.");
   const href = teacherEvaluationPath + "?campaign=" + encodeURIComponent(id);
   const totals = new Map<string, number>();
   for (const row of report.rows) {
@@ -80,7 +80,7 @@ export async function remindEvaluationTeachers(form: FormData) {
   const count = await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM TermEvaluationCampaign WHERE id = ${id} FOR UPDATE`;
     const campaign = await tx.termEvaluationCampaign.findUnique({ where: { id } });
-    if (campaign?.status !== "OPEN" || campaign.deadline <= new Date()) return 0;
+    if (campaign?.status !== "OPEN") return 0;
     const sent = await tx.notification.findMany({ where: { href, createdAt: { gte: since }, userId: { in: [...totals.keys()] } }, select: { userId: true } });
     const seen = new Set(sent.map(row => row.userId));
     const data = [...totals].filter(([userId]) => !seen.has(userId)).map(([userId, pending]) => ({
