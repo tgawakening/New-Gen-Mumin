@@ -1,6 +1,7 @@
 export function getTeacherNavItems() {
   return [
     { label: "Dashboard", href: "/teacher", icon: "home" },
+    { label: "Term-End Evaluations", href: "/teacher/term-evaluations", icon: "reports" },
     { label: "Live Sessions", href: "/teacher/live-sessions", icon: "video" },
     { label: "Badges & Certificates", href: "/teacher/recognition", icon: "quiz" },
     { label: "Curriculum Builder", href: "/teacher/course-builder", icon: "builder" },
@@ -22,7 +23,6 @@ export function getTeacherNavItems() {
     { label: "Missions & Sunnah", href: "/teacher/missions", icon: "quiz" },
     { label: "Fardh Tracker", href: "/teacher/fardh-tracker", icon: "check" },
     { label: "Reports", href: "/teacher/reports", icon: "reports" },
-    { label: "Term-End Evaluations", href: "/teacher/term-evaluations", icon: "reports" },
     { label: "Profile", href: "/teacher/profile", icon: "profile" },
   ];
 }

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { clearNavActivity, NavActivityBadge } from "@/components/dashboard/NavActivityLink";
 import type { NavActivity } from "@/lib/notifications/navigation";
+import { teacherEvaluationPath } from "@/lib/term-evaluations/questionnaire";
 
 function TeacherNavIcon({ icon, className = "h-4 w-4" }: { icon?: string; className?: string }) {
   switch (icon) {
@@ -66,6 +67,7 @@ export function TeacherNavLinkClient({
   activity?: NavActivity;
 }) {
   const pathname = usePathname();
+  const evaluationAttention = href === teacherEvaluationPath && Boolean(activity?.persistent && activity.count);
   const isActive = pathname === href || (href !== "/teacher" && pathname.startsWith(`${href}/`)) || (href === "/teacher/recognition" && ["/teacher/house-points", "/teacher/parent-recognition"].includes(pathname));
 
   if (variant === "mobileTab") {
@@ -76,9 +78,11 @@ export function TeacherNavLinkClient({
         onClick={() => activity?.ids.length && clearNavActivity(activity.ids)}
         aria-current={isActive ? "page" : undefined}
         className={`relative flex min-h-16 w-full sm:w-[11.5rem] shrink-0 snap-start items-center gap-2 rounded-2xl px-3 py-3 text-sm font-semibold shadow-sm transition ${
-          isActive
-            ? "bg-white text-[#22304a] ring-1 ring-white/40"
-            : "bg-white/10 text-white/90 hover:bg-white/16"
+          evaluationAttention
+            ? isActive ? "bg-white text-[#22304a] ring-2 ring-red-400" : "bg-red-700/70 text-white ring-2 ring-red-400 hover:bg-red-700"
+            : isActive
+              ? "bg-white text-[#22304a] ring-1 ring-white/40"
+              : "bg-white/10 text-white/90 hover:bg-white/16"
         }`}
       >
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl ${isActive ? "bg-[#fff0db] text-[#c27a2c]" : "bg-white/12 text-[#ffd79b]"}`}>
@@ -97,9 +101,11 @@ export function TeacherNavLinkClient({
       onClick={() => activity?.ids.length && clearNavActivity(activity.ids)}
       aria-current={isActive ? "page" : undefined}
       className={`group/nav relative flex items-center justify-center gap-3 rounded-2xl px-2 py-3 text-sm font-medium transition xl:justify-start xl:px-4 ${
-        isActive
-          ? "bg-white text-[#22304a] shadow-[0_10px_30px_rgba(0,0,0,0.18)] ring-1 ring-white/40"
-          : "bg-white/8 text-white/90 hover:bg-white/12"
+        evaluationAttention
+          ? isActive ? "bg-white text-[#22304a] ring-2 ring-red-400" : "bg-red-700/70 text-white ring-2 ring-red-400 hover:bg-red-700"
+          : isActive
+            ? "bg-white text-[#22304a] shadow-[0_10px_30px_rgba(0,0,0,0.18)] ring-1 ring-white/40"
+            : "bg-white/8 text-white/90 hover:bg-white/12"
       }`}
     >
       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl ${isActive ? "bg-[#fff0db] text-[#c27a2c]" : "bg-white/12 text-[#ffd79b]"}`}>
