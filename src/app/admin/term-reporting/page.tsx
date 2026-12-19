@@ -53,8 +53,8 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
         <label>Academic term<select name="termId" className={field} required defaultValue={active?.id ?? terms[0]?.id}>
           {terms.map(term => <option key={term.id} value={term.id}>{term.title}{term.isActive ? " (current)" : ""}</option>)}
         </select></label>
-        <label>Deadline (Pakistan time)<input type="datetime-local" className={field} name="deadline" required defaultValue={deadlineValue} /></label>
-        <button className={button} disabled={!terms.length}>Create campaign / save deadline</button>
+        <label>Target date (Pakistan time)<input type="datetime-local" className={field} name="deadline" required defaultValue={deadlineValue} /></label>
+        <button className={button} disabled={!terms.length}>Create campaign / save target date</button>
       </form>
       <details><summary className="cursor-pointer font-semibold">Add an academic term</summary>
         <form action={createEvaluationTerm} className="mt-3 grid items-end gap-3 sm:grid-cols-4">
@@ -68,9 +68,10 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
         <Link key={term.id} className={button} aria-current={term.id === active?.id ? "page" : undefined}
           href={adminEvaluationPath + "?campaign=" + encodeURIComponent(term.evaluationCampaign.id)}>{term.title} · {term.evaluationCampaign.status.toLowerCase()}</Link>,
       ] : [])}</nav>
+      <p className="text-sm">The target date is for guidance. Submissions stay open until an administrator closes the campaign.</p>
       <CopyEvaluationLink />
       {campaign && <div className="flex flex-wrap items-center gap-3">
-        <p>{active?.title} · {campaign.status.toLowerCase()} · Deadline {pakistanDate.format(campaign.deadline)} PKT</p>
+        <p>{active?.title} · {campaign.status.toLowerCase()} · Target {pakistanDate.format(campaign.deadline)} PKT</p>
         <form action={changeEvaluationCampaign}><input type="hidden" name="campaign" value={campaign.id} />
           <button className={button} name="status" value={campaign.status === "OPEN" ? "CLOSED" : "OPEN"}>{campaign.status === "OPEN" ? "Close evaluations" : "Publish to teachers"}</button>
         </form>
