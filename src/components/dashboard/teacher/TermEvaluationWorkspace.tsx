@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { updateTermEvaluation } from "@/app/teacher/term-evaluations/actions";
 import { emptyEvaluation, evaluationQuestions, isPendingEvaluation, nextOutstandingEvaluation, remarksPrompt, universalEvaluationProgramId, validateEvaluation, type EvaluationAnswers } from "@/lib/term-evaluations/questionnaire";
 import type { TeacherEvaluationRow } from "@/lib/term-evaluations/service";
@@ -13,6 +14,7 @@ type SaveAction = "draft" | "submit" | "withdraw";
 export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRows }: {
   campaignId: string; term: string; deadline: string; initialRows: TeacherEvaluationRow[];
 }) {
+  const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [selected, setSelected] = useState("");
   const [answers, setAnswers] = useState<EvaluationAnswers>(emptyEvaluation);
@@ -74,6 +76,8 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
       setAnswers(current => current === sent || action === "withdraw" ? saved : current);
       setRows(current => current.map(row => row.key === active.key ? { ...row, ...result, answers: saved } : row));
       setNotice(action === "submit" ? "Evaluation submitted." : action === "withdraw" ? "Evaluation withdrawn. A replacement is pending." : "Draft saved.");
+      // Refresh the task-driven navigation indicator without resetting the open form.
+      if ((action === "submit" && completed === 0) || (action === "withdraw" && active.status === "SUBMITTED" && completed === 1)) router.refresh();
       if (action === "submit" && next) {
         const nextRow = nextOutstandingEvaluation(rows, visible, active.key);
         if (nextRow) { open(nextRow); return; }
