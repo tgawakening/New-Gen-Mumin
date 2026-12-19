@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { updateTermEvaluation } from "@/app/teacher/term-evaluations/actions";
-import { emptyEvaluation, evaluationQuestions, isPendingEvaluation, nextOutstandingEvaluation, remarksPrompt, validateEvaluation, type EvaluationAnswers } from "@/lib/term-evaluations/questionnaire";
+import { emptyEvaluation, evaluationQuestions, isPendingEvaluation, nextOutstandingEvaluation, remarksPrompt, universalEvaluationProgramId, validateEvaluation, type EvaluationAnswers } from "@/lib/term-evaluations/questionnaire";
 import type { TeacherEvaluationRow } from "@/lib/term-evaluations/service";
 
 const field = "w-full rounded-xl border border-slate-300 bg-white p-2.5";
@@ -25,6 +25,7 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
   const saving = useRef(false);
   const formHeading = useRef<HTMLHeadingElement>(null);
   const active = rows.find(row => row.key === selected);
+  const universal = rows.length > 0 && rows.every(row => row.programId === universalEvaluationProgramId);
   const dirty = Boolean(active && Object.keys(answers).some(key => answers[key as keyof EvaluationAnswers] !== active.answers[key as keyof EvaluationAnswers]));
   const visible = rows.filter(row => (!programme || row.programId === programme) &&
     (!classId || row.classes.some(item => item.id === classId)) && row.studentName.toLowerCase().includes(query.trim().toLowerCase()));
@@ -106,10 +107,11 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
       <p>Submission target: {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Karachi" }).format(new Date(deadline))} PKT. Submissions remain available until the campaign is closed.</p>
       <p>{rows.length} assigned · {completed} submitted · {drafts} drafts · {rows.filter(isPendingEvaluation).length} pending</p>
       <progress className="block w-full accent-[#22304a]" aria-label="Evaluation completion" value={completed} max={Math.max(1, rows.length)} />
-      <div className="grid gap-3 sm:grid-cols-3">
+      {universal && <p className="text-sm text-slate-600">Complete one overall evaluation per learner across your assigned programmes.</p>}
+      <div className={universal ? "grid gap-3" : "grid gap-3 sm:grid-cols-3"}>
         <label>Student search<input className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
-        <label>Programme<select className={field} value={programme} onChange={event => { setProgramme(event.target.value); setClassId(""); }}><option value="">All programmes</option>{programmes.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
-        <label>Class<select className={field} value={classId} onChange={event => setClassId(event.target.value)}><option value="">All classes</option>{classes.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
+        {!universal && <><label>Programme<select className={field} value={programme} onChange={event => { setProgramme(event.target.value); setClassId(""); }}><option value="">All programmes</option>{programmes.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
+        <label>Class<select className={field} value={classId} onChange={event => setClassId(event.target.value)}><option value="">All classes</option>{classes.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label></>}
       </div>
       <ul className="divide-y">{visible.map(row => <li key={row.key} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <div><strong>{row.studentName}</strong><p className="text-sm text-slate-600">{row.programme} · {row.status === "WITHDRAWN" ? "Pending replacement" : row.status.toLowerCase()}</p></div>
@@ -118,7 +120,7 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
       {!visible.length && <p>No assigned evaluations match these filters.</p>}
     </section>
     {active && <section className="space-y-4 rounded-2xl border bg-white p-4 sm:p-6">
-      <div className="flex flex-wrap justify-between gap-3"><div><h2 ref={formHeading} tabIndex={-1} className="text-xl font-semibold">{active.studentName}</h2><p>{active.programme} · {active.classes.map(item => item.title).join(", ") || "Programme roster"}</p></div><button type="button" className={button} disabled={busy} onClick={() => navigate()}>Close</button></div>
+      <div className="flex flex-wrap justify-between gap-3"><div><h2 ref={formHeading} tabIndex={-1} className="text-xl font-semibold">{active.studentName}</h2><p>{active.programme}{!universal && <> · {active.classes.map(item => item.title).join(", ") || "Programme roster"}</>}</p></div><button type="button" className={button} disabled={busy} onClick={() => navigate()}>Close</button></div>
       {!active.editable && <p>This evaluation is read-only. An administrator can reopen an existing evaluation.</p>}
       <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save("submit"); }}>
         <fieldset disabled={!active.editable || busy} className="grid gap-3 sm:grid-cols-2">
