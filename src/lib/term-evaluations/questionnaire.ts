@@ -1,6 +1,10 @@
 export const teacherEvaluationPath = "/teacher/term-evaluations";
 export const adminEvaluationPath = "/admin/term-reporting";
 
+// Stable scope for Sir Mehran’s single overall evaluation per learner.
+export const universalEvaluationProgramId = "universal:mehran";
+export const universalEvaluationProgramme = "Universal evaluation";
+
 export const evaluationQuestions = [
   { key: "character", title: "Character & Adab", prompt: "How consistently does the student demonstrate respect, honesty, responsibility and the Islamic values taught during the term?", options: ["Consistently demonstrated", "Usually demonstrated", "Still developing", "Requires further guidance", "Insufficient observation"] },
   { key: "development", title: "Personal Development", prompt: "How well does the student demonstrate initiative, self-management, perseverance and willingness to learn from feedback?", options: ["Excellent progress", "Good progress", "Gradual progress", "Requires further support", "Insufficient observation"] },
