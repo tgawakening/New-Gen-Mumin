@@ -72,10 +72,13 @@ function fixture(single = false, universal = false, initialEvaluations = []) {
     $transaction: async fn => fn(db),
   };
   const dbNull = Symbol('database null');
-  const group = { 'class-a': ['Learner A', 'suspended'], 'class-b': ['Learner A', 'Learner B'], 'unassigned-class': ['Excluded'], 'hidden-class': ['Hidden'] };
+  const group = { 'class-a': ['Learner A', 'suspended'], 'class-b': universal ? ['Learner A', 'Learner B', 'Arabic Only'] : ['Learner A', 'Learner B'], 'unassigned-class': ['Excluded'], 'hidden-class': ['Hidden'] };
   const resolver = Object.assign(async id => group[id], {
     preload: async () => {},
-    read: { teacher: async (_teacher, programme) => programme === programA.id ? ['Learner A'] : [] },
+    read: {
+      teacher: async (_teacher, programme) => programme === programA.id ? universal ? ['Learner A', 'Arabic Only'] : ['Learner A'] : [],
+      eligible: async programme => (programme === programB.id ? ['Learner A', 'Learner B', 'Learner C', 'suspended'] : ['Learner A', 'Arabic Only']).map(id => ({ id })),
+    },
   });
   const service = load('src/lib/term-evaluations/service.ts', {
     'server-only': {}, '@prisma/client': { Prisma: { DbNull: dbNull } }, '@/lib/db': { db },
@@ -97,23 +100,29 @@ test('single and multiple programmes use authorised roster assignments and dedup
   assert.equal((await single.service.evaluationRoster(single.term, 'user')).length, 1);
 });
 
-test('Sir Mehran gets one universal evaluation per assigned learner, without widening access', async () => {
+test('Sir Mehran reviews all eligible Seerah learners only, including those not in his class roster', async () => {
   const f = fixture(false, true);
   const roster = await f.service.evaluationRoster(f.term, 'user');
-  assert.equal(roster.length, 2);
-  assert.ok(roster.every(row => row.programId === questions.universalEvaluationProgramId));
+  assert.equal(roster.length, 3);
+  assert.ok(roster.every(row => row.programId === questions.universalEvaluationProgramId && row.programme === 'Seerah'));
   assert.equal(roster.filter(row => row.studentId === 'Learner A').length, 1);
-  assert.equal(roster.find(row => row.studentId === 'Learner A').classes.length, 2);
+  assert.equal(roster.find(row => row.studentId === 'Learner A').classes[0].id, 'class-b');
+  assert.equal(roster.find(row => row.studentId === 'Learner A').classes.length, 1);
+  assert.equal(roster.find(row => row.studentId === 'Learner C').classes.length, 0);
+  assert.ok(!roster.some(row => ['Arabic Only', 'suspended', 'Excluded'].includes(row.studentId)));
+  const noSeerahAssignment = fixture(true, true);
+  assert.equal((await noSeerahAssignment.service.evaluationRoster(noSeerahAssignment.term, 'user')).length, 0);
   assert.equal((await f.service.evaluationRoster(f.term, 'other')).length, 0);
   const { key } = roster[0];
   const input = { key, campaignId: 'campaign', version: 0, action: 'submit', answers: full };
   await assert.rejects(f.service.saveTeacherEvaluation('other', input), /access/);
   await assert.rejects(f.service.saveTeacherEvaluation('user', { ...input, key: JSON.stringify(['teacher', 'Excluded', questions.universalEvaluationProgramId]) }), /access/);
+  await assert.rejects(f.service.saveTeacherEvaluation('user', { ...input, key: JSON.stringify(['teacher', 'Arabic Only', questions.universalEvaluationProgramId]) }), /access/);
   await f.service.saveTeacherEvaluation('user', input);
   assert.equal(f.stored().programId, questions.universalEvaluationProgramId);
   assert.equal(f.records.length, 1);
   const report = await f.service.adminEvaluationData('campaign');
-  assert.equal(report.rows.filter(row => row.eligible).length, 2);
+  assert.equal(report.rows.filter(row => row.eligible).length, 3);
   assert.equal(report.rows.filter(row => row.eligible && row.status === 'SUBMITTED').length, 1);
 });
 
@@ -130,7 +139,7 @@ test('universal evaluations retain legacy responses, adopt a submitted record wi
   assert.equal(row.answers.remarks, 'Arabic original');
   assert.equal(row.version, 3);
   let report = await f.service.adminEvaluationData('campaign');
-  assert.equal(report.rows.filter(item => item.eligible).length, 2);
+  assert.equal(report.rows.filter(item => item.eligible).length, 3);
   assert.equal(report.rows.filter(item => item.priorProgrammeResponse).length, 1);
   assert.equal(report.rows.find(item => item.priorProgrammeResponse).evaluation.answers.remarks, 'Seerah original draft');
   const input = { key: row.key, campaignId: 'campaign', version: 3, action: 'withdraw', answers: full };
@@ -148,6 +157,24 @@ test('universal evaluations retain legacy responses, adopt a submitted record wi
   report = await f.service.adminEvaluationData('campaign');
   assert.equal(report.rows.filter(item => item.eligible && item.status === 'SUBMITTED').length, 1);
   assert.equal(report.rows.find(item => item.priorProgrammeResponse).evaluation.id, 'old-seerah');
+});
+
+test('saved unified responses for Arabic-only learners stay accessible to admins as history, not active Seerah work', async () => {
+  const f = fixture(false, true, [
+    { id: 'prior-unified', studentId: 'Arabic Only', programId: questions.universalEvaluationProgramId, status: 'SUBMITTED',
+      answers: { ...full, remarks: 'Previously saved response' }, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') },
+    { id: 'seerah-unified', studentId: 'Learner C', programId: questions.universalEvaluationProgramId, status: 'SUBMITTED',
+      answers: { ...full, remarks: 'Seerah response' }, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') },
+  ]);
+  const rows = (await f.service.teacherEvaluationData('user')).rows;
+  assert.ok(!rows.some(row => row.studentId === 'Arabic Only'));
+  assert.equal(rows.find(row => row.studentId === 'Learner C').answers.remarks, 'Seerah response');
+  const report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.filter(row => row.eligible).length, 3);
+  const historical = report.rows.find(row => row.studentId === 'Arabic Only');
+  assert.equal(historical.eligible, false);
+  assert.equal(historical.evaluation.answers.remarks, 'Previously saved response');
+  assert.equal(report.rows.filter(row => row.eligible && row.status === 'SUBMITTED').length, 1);
 });
 
 test('draft reload, approved submission, private edits, withdrawal, replacement and stale-write protection', async () => {
