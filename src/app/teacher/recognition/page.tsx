@@ -6,7 +6,7 @@ import { CommunicationsCertificateFrame } from "@/components/dashboard/communica
 import { getWeeklyCertificateStudents } from "@/lib/teacher/weekly-certificate-students";
 import { qabilaProfile } from "@/lib/community/qabilas";
 import { CertificatePublicField, CertificatePublicationControl, HideWeeklyCertificates } from "@/components/dashboard/teacher/CertificatePublication";
-import { setCertificatePublication } from "@/lib/community/certificate-publication";
+import { certificatePublicationErrorMessage, setCertificatePublication } from "@/lib/community/certificate-publication";
 import { refreshCertificatePortals } from "@/app/teacher/certificate-actions";
 import { BADGE_POINT_BONUSES } from "@/lib/community/recognition-points";
 import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
@@ -34,7 +34,7 @@ const WEEKLY_BADGE_KEY = "MUMIN_OF_WEEK";
 const MANUAL = CHARACTER_BADGES.filter((badge) => !["RELIABLE", "CONSISTENT", "SEEKER", WEEKLY_BADGE_KEY].includes(badge.key));
 const BONUS = BADGE_POINT_BONUSES;
 
-type Props = { searchParams?: Promise<RosterAwardFilters & { awarded?: string; removed?: string; error?: string; certificate?: string; tab?: string; badge?: string }> };
+type Props = { searchParams?: Promise<RosterAwardFilters & { awarded?: string; removed?: string; error?: string; certificate?: string; visibility?: string; tab?: string; badge?: string }> };
 
 
 
@@ -134,7 +134,15 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
       beneficiaryStudentId: weekly ? undefined : beneficiaryStudentId,
     });
 
-    if (weekly) await setCertificatePublication({ userId: current.user.id, awardId: award.id, parent: false, isPublic: formData.get("isPublic") === "on" });
+    if (weekly) {
+      try {
+        await setCertificatePublication({ userId: current.user.id, awardId: award.id, parent: false, isPublic: formData.get("isPublic") === "on" });
+      } catch (error) {
+        console.error("Student certificate publication failed", error);
+        await refreshCertificatePortals();
+        redirect(`${recognitionPath}?tab=certificate&certificate=${encodeURIComponent(award.certificateCode)}&error=${encodeURIComponent("Certificate saved. " + certificatePublicationErrorMessage(error))}`);
+      }
+    }
     await refreshCertificatePortals();
     revalidatePath(recognitionPath);
     revalidatePath("/student/rewards");
@@ -179,7 +187,7 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
   }
   return (
     <DashboardFrame title={communications ? "Weekly child certificates" : canAwardCertificates ? "Badges, Certificates & Points" : "Badges & Live Points"} subtitle={communications ? "Create, preview and publish weekly student certificates." : canAwardCertificates ? "Award student badges, class points and weekly certificates." : "Recognise student character and award fair points during class."} navItems={getTeacherNavItems()}>
-      <ActionToast message={params.awarded ? (certificateTab ? "Certificate saved. Its visibility is shown in the certificate history." : "Badge awarded. The learner can find it in their rewards.") : params.removed ? "Award, certificate, and its related House points removed." : params.error} tone={params.error ? "error" : "success"} />
+      <ActionToast message={params.awarded ? (certificateTab ? "Certificate saved. Its visibility is shown in the certificate history." : "Badge awarded. The learner can find it in their rewards.") : params.removed ? "Award, certificate, and its related House points removed." : params.visibility === "published" ? "Certificate published." : params.visibility === "private" ? "Certificate saved as private." : params.error} tone={params.error ? "error" : "success"} />
       <TeacherRewardWorkspaceTabs communications={communications} active={certificateTab ? "certificate" : "recognition"} canAwardCertificates={canAwardCertificates} />
       <TeacherMetricGrid metrics={[
         { label: certificateTab ? "Enrolled students" : "Roster students", value: String(students.length), hint: certificateTab ? "Approved, enrolled learners across every class." : "Unique eligible learners." },
