@@ -94,15 +94,15 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
       <a className="inline-block underline" href={"/api/admin/term-reporting/export?" + query}>Export submitted evaluations (CSV)</a>
       {!groups.size && <p>No assignments match these filters.</p>}
       {[...groups].map(([studentId, group]) => <details className="rounded-xl border p-3" key={studentId}>
-        <summary className="cursor-pointer font-semibold">{group[0].studentName} · {group.filter(row => row.status === "SUBMITTED").length} submitted</summary>
+        <summary className="cursor-pointer font-semibold">{group[0].studentName} · {group.filter(row => row.eligible && row.status === "SUBMITTED").length} submitted</summary>
         <div className="space-y-3 pt-3">{group.map(row => <article key={row.key} className="space-y-2 rounded-xl bg-slate-50 p-3">
-          <h3 className="font-semibold">{row.programme} · {row.teacherName} · {row.status.toLowerCase()}{row.eligible ? "" : " · former assignment"}</h3>
+          <h3 className="font-semibold">{row.programme} · {row.teacherName} · {row.status.toLowerCase()}{row.eligible ? "" : row.priorProgrammeResponse ? " · prior programme response (history)" : " · former assignment"}</h3>
           {row.classes.length > 0 && <p className="text-sm">{row.classes.map(item => item.title).join(", ")}</p>}
           {row.evaluation && <><p className="text-sm">Updated {pakistanDate.format(row.evaluation.updatedAt)} PKT</p>
             {row.status !== "WITHDRAWN" && <AnswerReview value={row.evaluation.answers} />}
             {row.evaluation.working !== null && <details><summary>Unsubmitted edits</summary><AnswerReview value={row.evaluation.working} /></details>}
             {row.eligible && !row.evaluation.reopened && <form action={reopenEvaluation}><input type="hidden" name="campaign" value={campaign.id} /><input type="hidden" name="evaluation" value={row.evaluation.id} /><button className={button}>Reopen evaluation</button></form>}
-            {row.evaluation.reopened && <p>Reopened for the assigned teacher.</p>}
+            {row.eligible && row.evaluation.reopened && <p>Reopened for the assigned teacher.</p>}
           </>}
         </article>)}</div>
       </details>)}
