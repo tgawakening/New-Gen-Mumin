@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
+import { canAwardWeeklyCertificates, canManageWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
 import { getCurrentSession } from "@/lib/auth/session";
 import { certificatePublicationErrorMessage, setCertificatePublication, hideAllWeeklyCertificates, certificateManagementErrorMessage, editWeeklyCertificate, deleteWeeklyCertificate } from "@/lib/community/certificate-publication";
 
@@ -35,14 +35,26 @@ export async function hideWeeklyCertificates(form: FormData) {
 }
 
 
+function managementDestination(role: string, parent: boolean) {
+  if (role === "ADMIN") return "/admin/rewards/history?tab=recognition&";
+  const portal = role === "COMMUNICATIONS" ? "/communications" : "/teacher";
+  return parent ? `${portal}/parent-recognition?` : `${portal}/recognition?tab=certificate&`;
+}
+
+function certificatePreviewPath(parent: boolean, code: string) {
+  return `${parent ? "/parent-certificates" : "/certificates"}/${encodeURIComponent(code)}`;
+}
+
 export async function saveCertificateEdits(form: FormData) {
   const session = await getCurrentSession();
-  if (!session || !canAwardWeeklyCertificates(session.user)) redirect("/auth/login");
+  if (!session || !canManageWeeklyCertificates(session.user)) redirect("/auth/login");
   const parent = form.get("parent") === "true";
-  const portal = session.user.role === "COMMUNICATIONS" ? "/communications" : "/teacher";
-  const destination = parent ? `${portal}/parent-recognition?` : `${portal}/recognition?tab=certificate&`;
+  const destination = managementDestination(session.user.role, parent);
+  const previewCode = String(form.get("previewCode") || "");
+  const errorDestination = previewCode ? certificatePreviewPath(parent, previewCode) + "?manage=edit&" : destination;
+  let edited;
   try {
-    await editWeeklyCertificate({
+    edited = await editWeeklyCertificate({
       userId: session.user.id,
       awardId: String(form.get("awardId") || ""),
       parent,
@@ -54,25 +66,31 @@ export async function saveCertificateEdits(form: FormData) {
     });
   } catch (error) {
     console.error("Certificate edit failed", error);
-    redirect(destination + "error=" + encodeURIComponent(certificateManagementErrorMessage(error)));
+    redirect(errorDestination + "error=" + encodeURIComponent(certificateManagementErrorMessage(error)) + (previewCode ? "#certificate-management" : ""));
   }
   await refreshCertificatePortals();
-  redirect(destination + "updated=1");
+  revalidatePath("/admin/rewards/history");
+  revalidatePath(certificatePreviewPath(parent, edited.certificateCode));
+  redirect(previewCode ? certificatePreviewPath(parent, edited.certificateCode) + "?updated=1" : destination + "updated=1");
 }
 
 export async function removeWeeklyCertificate(form: FormData) {
   const session = await getCurrentSession();
-  if (!session || !canAwardWeeklyCertificates(session.user)) redirect("/auth/login");
+  if (!session || !canManageWeeklyCertificates(session.user)) redirect("/auth/login");
   const parent = form.get("parent") === "true";
-  const portal = session.user.role === "COMMUNICATIONS" ? "/communications" : "/teacher";
-  const destination = parent ? `${portal}/parent-recognition?` : `${portal}/recognition?tab=certificate&`;
-  if (form.get("confirmDelete") !== "on") redirect(destination + "error=" + encodeURIComponent("Confirm permanent certificate deletion."));
+  const destination = managementDestination(session.user.role, parent);
+  const previewCode = String(form.get("previewCode") || "");
+  const errorDestination = previewCode ? certificatePreviewPath(parent, previewCode) + "?manage=delete&" : destination;
+  const errorSuffix = previewCode ? "#certificate-management" : "";
+  if (form.get("confirmDelete") !== "on") redirect(errorDestination + "error=" + encodeURIComponent("Confirm permanent certificate deletion.") + errorSuffix);
   try {
     await deleteWeeklyCertificate({ userId: session.user.id, awardId: String(form.get("awardId") || ""), parent });
   } catch (error) {
     console.error("Certificate deletion failed", error);
-    redirect(destination + "error=" + encodeURIComponent(certificateManagementErrorMessage(error)));
+    redirect(errorDestination + "error=" + encodeURIComponent(certificateManagementErrorMessage(error)) + errorSuffix);
   }
   await refreshCertificatePortals();
+  revalidatePath("/admin/rewards/history");
+  if (previewCode) revalidatePath(certificatePreviewPath(parent, previewCode));
   redirect(destination + "removed=1");
 }
