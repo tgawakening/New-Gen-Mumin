@@ -24,11 +24,11 @@ const programA = { id: 'arabic', title: 'Arabic', slug: 'arabic' };
 const programB = { id: 'seerah', title: 'Seerah', slug: 'seerah' };
 const outside = { id: 'outside', title: 'Outside', slug: 'outside' };
 
-function fixture(single = false) {
+function fixture(single = false, universal = false, initialEvaluations = []) {
   const term = { id: 'term', startDate: new Date('2026-09-01'), endDate: new Date('2026-12-20') };
   const campaign = { id: 'campaign', status: 'OPEN', deadline: new Date('2099-12-20'), term };
   const teacher = {
-    id: 'teacher', userId: 'user', user: { firstName: 'Teacher', lastName: 'One' },
+    id: 'teacher', userId: 'user', user: universal ? { firstName: 'Mehran', lastName: 'Raziq', email: 'mehranraziq@gmail.com' } : { firstName: 'Teacher', lastName: 'One', email: 'teacher@example.com' },
     programAssignments: (single ? [programA] : [programA, programB, outside]).map(program => ({ program })),
     classSchedules: [
       { id: 'class-a', programId: programA.id, title: 'Arabic A' },
@@ -38,19 +38,32 @@ function fixture(single = false) {
     ],
   };
   let stored;
+  const records = initialEvaluations.map(item => ({ campaignId: 'campaign', teacherId: 'teacher', version: 1, reopened: false, working: null, ...item }));
+  const matches = (row, where) => Object.entries(where ?? {}).every(([key, value]) => row[key] === value);
   const revisions = [];
   const db = {
     teacherProfile: { findMany: async ({ where }) => {
+      if (where.id?.in) return where.id.in.includes(teacher.id) ? [teacher] : [];
       assert.equal(where.user.role, 'TEACHER'); assert.equal(where.user.status, 'ACTIVE');
       return !where.userId || where.userId === teacher.userId ? [teacher] : [];
     } },
     studentProfile: { findMany: async ({ where }) => where.id.in.filter(id => id !== 'suspended').map(id => ({ id, displayName: id })) },
     termEvaluationCampaign: { findUnique: async () => campaign, findUniqueOrThrow: async () => campaign, findMany: async () => [campaign] },
+    program: { findMany: async ({ where }) => [programA, programB, outside].filter(program => where.id.in.includes(program.id)) },
     termEvaluation: {
-      findUnique: async () => stored, findMany: async () => stored ? [stored] : [],
-      upsert: async ({ create, update }) => {
-        stored = stored ? { ...stored, ...update, version: stored.version + 1 } : { id: 'evaluation', version: 1, ...create };
+      findUnique: async ({ where }) => records.find(row => matches(row, where.campaignId_teacherId_studentId_programId)),
+      findMany: async ({ where }) => records.filter(row => matches(row, where)),
+      update: async ({ where, data }) => {
+        const index = records.findIndex(row => matches(row, where));
+        if (index < 0) throw Error('Record not found');
+        return records[index] = { ...records[index], ...data, updatedAt: new Date() };
+      },
+      upsert: async ({ where, create, update }) => {
+        const index = records.findIndex(row => matches(row, where.campaignId_teacherId_studentId_programId));
+        const previous = records[index];
+        stored = previous ? { ...previous, ...update, version: previous.version + 1, updatedAt: new Date() } : { id: 'evaluation-' + records.length, version: 1, updatedAt: new Date(), ...create };
         if (stored.working === dbNull) stored.working = null;
+        if (index < 0) records.push(stored); else records[index] = stored;
         return stored;
       },
     },
@@ -70,7 +83,7 @@ function fixture(single = false) {
     '@/lib/teacher/programme-scope': { scopeTeacherAssignments: (_user, programmes) => programmes.filter(item => item.program !== outside) },
     './questionnaire': questions,
   });
-  return { service, term, campaign, revisions, stored: () => stored, reopen: () => { stored.reopened = true; } };
+  return { service, term, campaign, revisions, records, stored: () => stored, reopen: () => { stored.reopened = true; } };
 }
 
 test('single and multiple programmes use authorised roster assignments and deduplicate parallel membership', async () => {
@@ -82,6 +95,59 @@ test('single and multiple programmes use authorised roster assignments and dedup
   assert.equal((await multi.service.evaluationRoster(multi.term, 'other')).length, 0);
   const single = fixture(true);
   assert.equal((await single.service.evaluationRoster(single.term, 'user')).length, 1);
+});
+
+test('Sir Mehran gets one universal evaluation per assigned learner, without widening access', async () => {
+  const f = fixture(false, true);
+  const roster = await f.service.evaluationRoster(f.term, 'user');
+  assert.equal(roster.length, 2);
+  assert.ok(roster.every(row => row.programId === questions.universalEvaluationProgramId));
+  assert.equal(roster.filter(row => row.studentId === 'Learner A').length, 1);
+  assert.equal(roster.find(row => row.studentId === 'Learner A').classes.length, 2);
+  assert.equal((await f.service.evaluationRoster(f.term, 'other')).length, 0);
+  const { key } = roster[0];
+  const input = { key, campaignId: 'campaign', version: 0, action: 'submit', answers: full };
+  await assert.rejects(f.service.saveTeacherEvaluation('other', input), /access/);
+  await assert.rejects(f.service.saveTeacherEvaluation('user', { ...input, key: JSON.stringify(['teacher', 'Excluded', questions.universalEvaluationProgramId]) }), /access/);
+  await f.service.saveTeacherEvaluation('user', input);
+  assert.equal(f.stored().programId, questions.universalEvaluationProgramId);
+  assert.equal(f.records.length, 1);
+  const report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.filter(row => row.eligible).length, 2);
+  assert.equal(report.rows.filter(row => row.eligible && row.status === 'SUBMITTED').length, 1);
+});
+
+test('universal evaluations retain legacy responses, adopt a submitted record with its audit history and do not resurrect duplicates', async () => {
+  const legacy = [
+    { id: 'old-arabic', studentId: 'Learner A', programId: 'arabic', status: 'SUBMITTED', version: 3,
+      answers: { ...full, remarks: 'Arabic original' }, submittedAt: new Date('2026-12-18'), updatedAt: new Date('2026-12-18') },
+    { id: 'old-seerah', studentId: 'Learner A', programId: 'seerah', status: 'DRAFT', version: 2,
+      answers: { ...full, remarks: 'Seerah original draft' }, updatedAt: new Date('2026-12-19') },
+  ];
+  const f = fixture(false, true, legacy);
+  const row = (await f.service.teacherEvaluationData('user')).rows.find(item => item.studentId === 'Learner A');
+  assert.equal(row.status, 'SUBMITTED');
+  assert.equal(row.answers.remarks, 'Arabic original');
+  assert.equal(row.version, 3);
+  let report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.filter(item => item.eligible).length, 2);
+  assert.equal(report.rows.filter(item => item.priorProgrammeResponse).length, 1);
+  assert.equal(report.rows.find(item => item.priorProgrammeResponse).evaluation.answers.remarks, 'Seerah original draft');
+  const input = { key: row.key, campaignId: 'campaign', version: 3, action: 'withdraw', answers: full };
+  await f.service.saveTeacherEvaluation('user', input);
+  assert.equal(f.stored().id, 'old-arabic');
+  assert.equal(f.stored().programId, questions.universalEvaluationProgramId);
+  assert.equal(f.revisions[0].action, 'unify');
+  assert.equal(f.revisions[0].snapshot.previousProgramId, 'arabic');
+  assert.equal(f.revisions[0].snapshot.answers.remarks, 'Arabic original');
+  assert.equal((await f.service.teacherEvaluationData('user')).rows[0].status, 'WITHDRAWN');
+  assert.equal(f.records.length, 2);
+  await f.service.saveTeacherEvaluation('user', { ...input, version: 4, action: 'submit', answers: full });
+  assert.equal(f.stored().status, 'SUBMITTED');
+  assert.equal(f.records.length, 2);
+  report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.filter(item => item.eligible && item.status === 'SUBMITTED').length, 1);
+  assert.equal(report.rows.find(item => item.priorProgrammeResponse).evaluation.id, 'old-seerah');
 });
 
 test('draft reload, approved submission, private edits, withdrawal, replacement and stale-write protection', async () => {
