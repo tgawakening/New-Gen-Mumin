@@ -1,5 +1,9 @@
 import { canonicalQabilaName, LEGACY_QABILA_NAMES, QABILA_NAMES, QABILA_PROFILES } from "./qabilas";
 import "server-only";
+import type { Prisma } from "@prisma/client";
+import { certificateGroupName, weeklyCertificateTitle } from "./certificate-group-display";
+import { validRecognitionWeek } from "./recognition-week";
+import { certificateGroupSuffix } from "./weekly-certificate-recipients";
 import { getWeeklyCertificateParents } from "@/lib/teacher/weekly-certificate-parents";
 import { db } from "@/lib/db";
 import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
@@ -26,6 +30,120 @@ export function certificatePublicationErrorMessage(error: unknown) {
   return known.includes(message) ? message : "Certificate visibility could not be saved. Please try again.";
 }
 
+type EffectAward = { id: string; certificateCode: string; evidence: string | null; parentId?: string | null; teacherId?: string | null };
+
+function certificateHref(award: EffectAward, parent: boolean) {
+  return `${parent ? "/parent-certificates" : "/certificates"}/${award.certificateCode}`;
+}
+function certificatePointSources(parent: boolean) {
+  return parent ? ["PARENT_RECOGNITION_MUM_OF_WEEK", "TEACHER_WEEKLY_CERTIFICATE"] : ["RECOGNITION_MUMIN_OF_WEEK"];
+}
+async function certificateNoticeWhere(tx: Prisma.TransactionClient, award: EffectAward, parent: boolean, includeLegacy = true): Promise<Prisma.NotificationWhereInput> {
+  const legacyParent = includeLegacy && parent && award.parentId ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, select: { userId: true } }) : null;
+  return { OR: [
+    { href: certificateHref(award, parent) },
+    { href: `/badges/${award.certificateCode}` },
+    ...(legacyParent && award.evidence ? [{ userId: legacyParent.userId, href: "/parent/rewards", body: { contains: award.evidence } }] : []),
+    { href: { startsWith: `/teacher/recognition?award=${encodeURIComponent(award.id)}&` } },
+    { AND: [{ href: { startsWith: "/admin/rewards?" } }, { href: { endsWith: `&award=${award.id}` } }] },
+  ] };
+}
+async function removeCertificateEffects(tx: Prisma.TransactionClient, award: EffectAward, parent: boolean, includeLegacy = true) {
+  await tx.housePointLedger.deleteMany({ where: { sourceType: { in: certificatePointSources(parent) }, sourceId: award.id } });
+  await tx.notification.deleteMany({ where: await certificateNoticeWhere(tx, award, parent, includeLegacy) });
+}
+
+export function certificateManagementErrorMessage(error: unknown) {
+  if (error && typeof error === "object" && "code" in error && error.code === "P2002") return "A certificate already exists for this recipient and week.";
+  const message = error instanceof Error ? error.message : "";
+  const known = [
+    "You cannot manage weekly certificates.",
+    "Weekly certificate not found.",
+    "Choose Mumin or Mumina artwork.",
+    "Enter a reason of 12 to 240 characters.",
+    "Enter a certificate name of 1 to 80 characters.",
+    "Enter one name per recipient, separated by & (maximum 170 characters total).",
+    "Keep the group name within 80 characters.",
+    "Choose a valid current or past week starting on Monday.",
+  ];
+  return known.includes(message) ? message : "Certificate changes could not be saved. Please try again.";
+}
+
+type CertificateEdit = { userId: string; awardId: string; parent: boolean; recipientName: string; evidence: string; featuredWeek: string; certificateKind?: string; groupName?: string };
+
+// Edit in place under the same row lock as publishing. Never recreate an award,
+// change its recipients/visibility, or re-credit its existing Qabila allocation.
+export async function editWeeklyCertificate(input: CertificateEdit) {
+  const actor = await db.user.findUnique({ where: { id: input.userId } });
+  if (!actor || !canAwardWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
+  const evidence = input.evidence.trim();
+  const recipientName = input.recipientName.trim().replace(/\s+/g, " ");
+  if (evidence.length < 12 || evidence.length > 240) throw new Error("Enter a reason of 12 to 240 characters.");
+  if (input.certificateKind && input.certificateKind !== "boy" && input.certificateKind !== "girl") throw new Error("Choose Mumin or Mumina artwork.");
+  return db.$transaction(async tx => {
+    if (input.parent) {
+      await tx.$queryRaw`SELECT id FROM ParentRecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
+      const award = await tx.parentRecognitionAward.findUnique({ where: { id: input.awardId } });
+      if (!award || award.revokedAt) throw new Error("Weekly certificate not found.");
+      if (!recipientName || recipientName.length > 80) throw new Error("Enter a certificate name of 1 to 80 characters.");
+      const featuredWeek = input.featuredWeek || null;
+      if (featuredWeek !== award.featuredWeek && !validRecognitionWeek(featuredWeek)) throw new Error("Choose a valid current or past week starting on Monday.");
+      const sourceId = featuredWeek !== award.featuredWeek ? `${award.awardedByUserId}:${award.badgeKey}:${featuredWeek}` : award.sourceId;
+      const updated = await tx.parentRecognitionAward.update({ where: { id: award.id }, data: { recipientName, evidence, featuredWeek, sourceId } });
+      if (award.isPublic) {
+        await tx.notification.updateMany({ where: { href: certificateHref(award, true) }, data: { title: `${updated.title} certificate published!`, body: certificateNotificationBody(evidence, updated.description) } });
+        if (award.teacherId && recipientName !== award.recipientName) await tx.housePointLedger.updateMany({ where: { sourceId: award.id, sourceType: "TEACHER_WEEKLY_CERTIFICATE" }, data: { reason: certificateNotificationBody(`${updated.title}: ${recipientName}`, updated.title) } });
+      }
+      return updated;
+    }
+
+    await tx.$queryRaw`SELECT id FROM RecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
+    const award = await tx.recognitionAward.findUnique({ where: { id: input.awardId }, include: { additionalRecipients: true } });
+    if (!award || award.revokedAt || award.badgeKey !== "MUMIN_OF_WEEK") throw new Error("Weekly certificate not found.");
+    const recipientIds = [award.studentId, ...(award.secondStudentId ? [award.secondStudentId] : []), ...award.additionalRecipients.map(recipient => recipient.studentId)];
+    const shared = recipientIds.length > 1;
+    const names = recipientName.split(/\s*&\s*/);
+    if (shared && (names.length !== recipientIds.length || names.some(name => !name || name.length > 80) || recipientName.length > 170)) throw new Error("Enter one name per recipient, separated by & (maximum 170 characters total).");
+    if (!shared && (!recipientName || recipientName.length > 80)) throw new Error("Enter a certificate name of 1 to 80 characters.");
+    const featuredWeek = input.featuredWeek || null;
+    if (featuredWeek !== award.featuredWeek && !validRecognitionWeek(featuredWeek)) throw new Error("Choose a valid current or past week starting on Monday.");
+    const certificateKind = input.certificateKind || award.certificateKind;
+    const title = (input.certificateKind || shared) ? weeklyCertificateTitle(certificateKind, recipientIds.length) : award.title;
+    const groupName = shared ? certificateGroupName(input.groupName ?? award.groupName ?? "") : null;
+    const sourceId = featuredWeek !== award.featuredWeek && award.sourceType === "WEEKLY_NOMINATION" && award.awardedByUserId
+      ? `${award.awardedByUserId}:${award.badgeKey}:${featuredWeek}${certificateGroupSuffix(recipientIds)}` : award.sourceId;
+    const updated = await tx.recognitionAward.update({ where: { id: award.id }, data: { recipientName, groupName, evidence, featuredWeek, sourceId, certificateKind, title } });
+    if (award.isPublic) {
+      await tx.notification.updateMany({ where: { href: { in: [certificateHref(award, false), `/badges/${award.certificateCode}`] } }, data: { title: `${title} certificate published!`, body: certificateNotificationBody(evidence, award.description) } });
+      await tx.housePointLedger.updateMany({ where: { sourceId: award.id, sourceType: "RECOGNITION_MUMIN_OF_WEEK" }, data: { reason: certificateNotificationBody(`${title}: ${evidence}`, title) } });
+    }
+    return updated;
+  });
+}
+
+// Permanent deletion requires an authorised certificate manager, and reverses
+// only the deleted certificate's own public effects in the same transaction.
+// Generic legacy notices without a certificate link are not reliably attributable.
+export async function deleteWeeklyCertificate(input: { userId: string; awardId: string; parent: boolean }) {
+  const actor = await db.user.findUnique({ where: { id: input.userId } });
+  if (!actor || !canAwardWeeklyCertificates(actor)) throw new Error("You cannot manage weekly certificates.");
+  await db.$transaction(async tx => {
+    if (input.parent) {
+      await tx.$queryRaw`SELECT id FROM ParentRecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
+      const award = await tx.parentRecognitionAward.findUnique({ where: { id: input.awardId } });
+      if (!award || award.revokedAt) throw new Error("Weekly certificate not found.");
+      await removeCertificateEffects(tx, award, true, false);
+      await tx.parentRecognitionAward.delete({ where: { id: award.id } });
+    } else {
+      await tx.$queryRaw`SELECT id FROM RecognitionAward WHERE id = ${input.awardId} FOR UPDATE`;
+      const award = await tx.recognitionAward.findUnique({ where: { id: input.awardId } });
+      if (!award || award.revokedAt || award.badgeKey !== "MUMIN_OF_WEEK") throw new Error("Weekly certificate not found.");
+      await removeCertificateEffects(tx, award, false, false);
+      await tx.recognitionAward.delete({ where: { id: award.id } });
+    }
+  });
+}
+
 // A single switch controls family visibility, notifications and the Qabila credit.
 // Lock the award so concurrent publish requests cannot duplicate notifications.
 export async function setCertificatePublication(input: { userId: string; awardId: string; parent: boolean; isPublic: boolean }) {
@@ -46,9 +164,7 @@ export async function setCertificatePublication(input: { userId: string; awardId
     if (input.parent) await tx.parentRecognitionAward.update({ where: { id: award.id }, data: { isPublic: input.isPublic } });
     else await tx.recognitionAward.update({ where: { id: award.id }, data: { isPublic: input.isPublic } });
     if (!input.isPublic) {
-      const legacyParent = "parentId" in award && award.parentId ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, select: { userId: true } }) : null;
-      await tx.housePointLedger.deleteMany({ where: { sourceType: input.parent ? { in: ["PARENT_RECOGNITION_MUM_OF_WEEK", "TEACHER_WEEKLY_CERTIFICATE"] } : sourceType, sourceId: award.id } });
-      await tx.notification.deleteMany({ where: { OR: [{ href }, { href: `/badges/${award.certificateCode}` }, ...(legacyParent && award.evidence ? [{ userId: legacyParent.userId, href: "/parent/rewards", body: { contains: award.evidence } }] : []), { href: { startsWith: `/teacher/recognition?award=${encodeURIComponent(award.id)}&` } }] } });
+      await removeCertificateEffects(tx, award, input.parent);
       return { changed, award, recipients: [], href };
     }
     const parent = "parentId" in award && award.parentId ? await tx.parentProfile.findUnique({ where: { id: award.parentId }, include: { user: true } }) : null;
@@ -126,3 +242,4 @@ export async function hideAllWeeklyCertificates(userId: string) {
   for (const award of students) await setCertificatePublication({ userId, awardId: award.id, parent: false, isPublic: false });
   for (const award of parents) await setCertificatePublication({ userId, awardId: award.id, parent: true, isPublic: false });
 }
+
