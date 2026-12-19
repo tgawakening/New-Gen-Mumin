@@ -48,7 +48,8 @@ function fixture(single = false, universal = false, initialEvaluations = []) {
       return !where.userId || where.userId === teacher.userId ? [teacher] : [];
     } },
     studentProfile: { findMany: async ({ where }) => where.id.in.filter(id => id !== 'suspended').map(id => ({ id, displayName: id })) },
-    termEvaluationCampaign: { findUnique: async () => campaign, findUniqueOrThrow: async () => campaign, findMany: async () => [campaign] },
+    termEvaluationCampaign: { findUnique: async () => campaign, findUniqueOrThrow: async () => campaign, findMany: async () => [campaign],
+      findFirst: async ({ where }) => campaign.status === where.status ? campaign : null },
     program: { findMany: async ({ where }) => [programA, programB, outside].filter(program => where.id.in.includes(program.id)) },
     termEvaluation: {
       findUnique: async ({ where }) => records.find(row => matches(row, where.campaignId_teacherId_studentId_programId)),
@@ -175,6 +176,37 @@ test('saved unified responses for Arabic-only learners stay accessible to admins
   assert.equal(historical.eligible, false);
   assert.equal(historical.evaluation.answers.remarks, 'Previously saved response');
   assert.equal(report.rows.filter(row => row.eligible && row.status === 'SUBMITTED').length, 1);
+});
+
+test('navigation reminder stays until the first actual eligible submission, not an autosaved draft or opening the page', async () => {
+  const f = fixture();
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), true);
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('other'), false);
+  const { key } = (await f.service.teacherEvaluationData('user')).rows[0];
+  const input = { key, campaignId: 'campaign', version: 0, action: 'draft', answers: full };
+  await f.service.saveTeacherEvaluation('user', input);
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), true);
+  await f.service.saveTeacherEvaluation('user', { ...input, version: 1, action: 'submit' });
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), false);
+  await f.service.saveTeacherEvaluation('user', { ...input, version: 2, action: 'withdraw' });
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), true);
+  f.campaign.status = 'CLOSED';
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), false);
+  f.campaign.status = 'DRAFT';
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), false);
+  const noRoster = fixture(true, true);
+  assert.equal(await noRoster.service.teacherEvaluationNeedsAttention('user'), false);
+});
+
+test('prior Arabic-only submissions do not clear Sir Mehran’s Seerah navigation reminder', async () => {
+  const f = fixture(false, true, [
+    { id: 'prior-arabic', studentId: 'Arabic Only', programId: questions.universalEvaluationProgramId, status: 'SUBMITTED',
+      answers: full, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') },
+  ]);
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), true);
+  const row = (await f.service.teacherEvaluationData('user')).rows[0];
+  await f.service.saveTeacherEvaluation('user', { key: row.key, campaignId: 'campaign', version: 0, action: 'submit', answers: full });
+  assert.equal(await f.service.teacherEvaluationNeedsAttention('user'), false);
 });
 
 test('draft reload, approved submission, private edits, withdrawal, replacement and stale-write protection', async () => {
