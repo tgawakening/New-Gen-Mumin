@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { createHash } from 'node:crypto';
 const sharesModule = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/mum-certificate-points.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:sharesModule});
 
@@ -14,11 +15,19 @@ const teacherEmail = permissionSource.match(/new Set\(\["([^"]+)"/)[1];
 const communicationsEmail = permissionSource.match(/const \w+_CERTIFICATE_EMAIL = "([^"]+)"/)[1];
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/lib/teacher/recognition-permissions.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: permission });
 
+const extraModules = {};
+for (const name of ['certificate-group-display', 'recognition-week', 'weekly-certificate-recipients']) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(`src/lib/community/${name}.ts`, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Error, require: id => id === 'node:crypto' ? { createHash } : undefined });
+  extraModules[`./${name}`] = exports;
+}
+
 function fixture({ parent = false, allowed = true, published = false, delegate = false } = {}) {
-  const award = { id: 'award', badgeKey: parent ? 'MUM_OF_WEEK' : 'MUMIN_OF_WEEK', ...(parent ? { parentId: 'mum' } : { studentId: 'child' }), title: 'Weekly certificate', evidence: 'Kindness in class', description: 'Recognition', certificateCode: 'code', isPublic: published, revokedAt: null, awardedAt: new Date() };
+  const award = { id: 'award', badgeKey: parent ? 'MUM_OF_WEEK' : 'MUMIN_OF_WEEK', ...(parent ? { parentId: 'mum' } : { studentId: 'child', secondStudentId: null, additionalRecipients: [], certificateKind: null, groupName: null, sourceType: 'WEEKLY_NOMINATION' }), awardedByUserId: 'original-issuer', featuredWeek: '2026-01-05', sourceId: `original-issuer:${parent ? 'MUM_OF_WEEK' : 'MUMIN_OF_WEEK'}:2026-01-05`, recipientName: 'Original name', title: 'Weekly certificate', evidence: 'Kindness in class', description: 'Recognition', certificateCode: 'code', isPublic: published, revokedAt: null, awardedAt: new Date() };
   const ledger = new Map(published ? [['award', { points: 150 }]] : []), notices = [], emails = [], locks = [];
   const user = { id: 'teacher', role: delegate ? 'COMMUNICATIONS' : 'TEACHER', status: 'ACTIVE', email: allowed ? (delegate ? communicationsEmail : teacherEmail) : 'other@example.com' };
-  const awardModel = { findUnique: async () => award, update: async ({ data }) => Object.assign(award, data), findMany: async () => award.isPublic ? [{ id: award.id }] : [] };
+  let deleted = false;
+  const awardModel = { findUnique: async () => deleted ? null : award, update: async ({ data }) => Object.assign(award, data), delete: async () => { deleted = true; }, findMany: async () => !deleted && award.isPublic ? [{ id: award.id }] : [] };
   const student = { id: 'child', userId: 'learner', displayName: 'Learner', user: { email: 'child@example.com', firstName: 'Learner' }, houseMembership: { houseId: 'house', qabilaGroup: 'Qabila Banu Asad' }, parents: [{ parent: { userId: 'mother', user: { email: 'mum@example.com', firstName: 'Mum' } } }] };
   const links = [{ studentId: 'child', student }];
   const db = {
@@ -29,16 +38,23 @@ function fixture({ parent = false, allowed = true, published = false, delegate =
     studentProfile: { findMany: async ({ where }) => links.filter(link => where.id.in.includes(link.studentId)).map(link => ({ ...link.student, id: link.studentId })), findUnique: async ({ where }) => where.id === student.id ? student : links.find(link => link.studentId === where.id)?.student ?? null },
     parentProfile: { findUnique: async () => ({ id: 'mum', userId: 'mother', user: { email: 'mum@example.com', firstName: 'Mum' } }) },
     parentStudent: { findMany: async () => links },
-    housePointLedger: { createMany: async ({ data }) => { for (const row of data) { const key = row.studentId === 'child' ? row.sourceId : `${row.sourceId}:${row.studentId}`; if (!ledger.has(key)) ledger.set(key, row); } }, deleteMany: async () => ledger.clear() },
+    housePointLedger: { createMany: async ({ data }) => { for (const row of data) { const key = row.studentId === 'child' ? row.sourceId : `${row.sourceId}:${row.studentId}`; if (!ledger.has(key)) ledger.set(key, row); } }, deleteMany: async () => { for (const [key, row] of ledger) if (row.sourceId === award.id || key === award.id) ledger.delete(key); },
+      updateMany: async ({ where, data }) => { assert.equal(where.sourceId, award.id); for (const [key, row] of ledger) if (row.sourceId === award.id || key === award.id) Object.assign(row, data); } },
     notification: { createMany: async ({ data }) => {
       for (const row of data) assert.ok(Array.from(row.body).length <= 191, 'Notification.body exceeds the database limit');
       return notices.push(...data);
-    }, deleteMany: async () => { notices.length = 0; } },
+    }, deleteMany: async ({ where }) => {
+      const hrefs = where.OR.map(filter => filter.href).filter(href => typeof href === 'string');
+      for(let i = notices.length - 1; i >= 0; i--) if (hrefs.includes(notices[i].href)) notices.splice(i, 1);
+    }, updateMany: async ({ where, data }) => {
+      const hrefs = typeof where.href === 'string' ? [where.href] : where.href.in;
+      for (const notice of notices) if (hrefs.includes(notice.href)) Object.assign(notice, data);
+    } },
   };
   db.$transaction = async fn => fn(db);
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Error, require: id => ({ 'server-only': {}, './qabilas': qabilasModule, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
-  return { ...exports, db, award, student, actor: user, links, ledger, notices, emails, locks, input: { userId: 'teacher', awardId: 'award', parent, isPublic: true } };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Error, require: id => ({ ...extraModules, 'server-only': {}, './qabilas': qabilasModule, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
+  return { ...exports, db, award, isDeleted: () => deleted, student, actor: user, links, ledger, notices, emails, locks, input: { userId: 'teacher', awardId: 'award', parent, isPublic: true } };
 }
 
 test('long Guardian certificate reason publishes successfully without truncating the certificate or email', async () => {
@@ -308,4 +324,114 @@ for(const parent of [false,true])test(`${parent?'Mum':'Mumin'} cannot omit an un
   await assert.rejects(f.setCertificatePublication(f.input),/Assign.*Qabila/);
   assert.equal(f.ledger.size,0);assert.equal(f.emails.length,0);
  }
+});
+
+
+function editInput(f, changes = {}) {
+  return { ...f.input, recipientName: "Corrected name", evidence: "Corrected award reason for the week", featuredWeek: f.award.featuredWeek || "", ...changes };
+}
+
+test("switching Mumin to Mumina and back updates the same public certificate, artwork key and notification without new email or extra points", async () => {
+  const f = fixture({ delegate: true });
+  Object.assign(f.award, { certificateKind: "boy", title: "Mumin of the Week" });
+  await f.setCertificatePublication(f.input);
+  const originalRow = f.ledger.get("award");
+  const reason = "Excellent effort and kindness. ".repeat(8).slice(0, 240);
+  await f.editWeeklyCertificate(editInput(f, { certificateKind: "girl", evidence: reason }));
+  assert.equal(f.award.title, "Mumina of the Week");
+  assert.equal(f.award.certificateKind, "girl");
+  assert.equal(f.award.evidence, reason);
+  assert.equal(f.award.recipientName, "Corrected name");
+  assert.equal(f.award.certificateCode, "code");
+  assert.equal(f.award.studentId, "child");
+  assert.equal(f.award.awardedByUserId, "original-issuer");
+  assert.equal(f.award.isPublic, true);
+  assert.equal(f.ledger.get("award"), originalRow);
+  assert.equal(originalRow.points, 150);
+  assert.match(originalRow.reason, /^Mumina of the Week:/);
+  assert.equal(f.notices.length, 2);
+  assert.ok(f.notices.every(n => n.title.includes("Mumina") && Array.from(n.body).length <= 191));
+  assert.equal(f.emails.length, 2);
+  await f.editWeeklyCertificate(editInput(f, { certificateKind: "boy" }));
+  assert.equal(f.award.title, "Mumin of the Week");
+  assert.equal(f.award.certificateKind, "boy");
+  assert.equal(f.emails.length, 2);
+  assert.equal(f.ledger.size, 1);
+});
+
+test("editing a private group certificate preserves recipients, group title convention and visibility; moving week updates the retry key", async () => {
+  const f = fixture();
+  f.award.secondStudentId = "second";
+  await f.editWeeklyCertificate(editInput(f, { recipientName: "One & Two", groupName: "Badr Class", certificateKind: "girl", featuredWeek: "2026-01-12" }));
+  assert.equal(f.award.title, "Mumins of the Week");
+  assert.equal(f.award.certificateKind, "girl");
+  assert.equal(f.award.groupName, "Badr Class");
+  assert.equal(f.award.featuredWeek, "2026-01-12");
+  assert.equal(f.award.sourceId, "original-issuer:MUMIN_OF_WEEK:2026-01-12:pair:child:second");
+  assert.equal(f.award.isPublic, false);
+  assert.equal(f.award.secondStudentId, "second");
+  assert.equal(f.ledger.size, 0);
+  assert.equal(f.notices.length, 0);
+  assert.equal(f.emails.length, 0);
+  await assert.rejects(f.editWeeklyCertificate(editInput(f, { recipientName: "Only one" })), /one name per recipient/);
+});
+
+for (const published of [false, true]) test(`Guardian certificate editing retains the existing recipient and visibility (public=${published})`, async () => {
+  const f = fixture({ parent: true });
+  Object.assign(f.award, { badgeKey: "GUARDIAN_OF_WEEK", title: "Guardian of the Week", sourceId: "original-issuer:GUARDIAN_OF_WEEK:2026-01-05" });
+  if (published) await f.setCertificatePublication(f.input);
+  await f.editWeeklyCertificate(editInput(f, { featuredWeek: "2026-01-12" }));
+  assert.equal(f.award.title, "Guardian of the Week");
+  assert.equal(f.award.parentId, "mum");
+  assert.equal(f.award.recipientName, "Corrected name");
+  assert.equal(f.award.sourceId, "original-issuer:GUARDIAN_OF_WEEK:2026-01-12");
+  assert.equal(f.award.isPublic, published);
+  assert.equal(f.ledger.size, 0);
+  assert.equal(f.notices.length, published ? 1 : 0);
+  assert.equal(f.emails.length, published ? 1 : 0);
+  if (published) assert.equal(f.notices[0].body, "Corrected award reason for the week");
+});
+
+for (const parent of [false, true]) for (const published of [false, true]) test(`manager deletes another issuer's ${parent ? "parent" : "student"} certificate (public=${published}) without deleting unrelated awards or notices`, async () => {
+  const f = fixture({ parent, delegate: true });
+  if (published) await f.setCertificatePublication(f.input);
+  f.ledger.set("other-award", { sourceId: "other-award", points: 50 });
+  f.notices.push({ href: "/certificates/other", body: "Unrelated" });
+  const emailCount = f.emails.length;
+  await f.deleteWeeklyCertificate(f.input);
+  assert.ok(f.isDeleted());
+  assert.equal(f.ledger.size, 1);
+  assert.equal(f.ledger.get("other-award").points, 50);
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].href, "/certificates/other");
+  assert.equal(f.emails.length, emailCount);
+  await assert.rejects(f.deleteWeeklyCertificate(f.input), /not found/);
+  await assert.rejects(f.setCertificatePublication(f.input), /not found/);
+});
+
+test("unauthorised, revoked and non-weekly certificates cannot be edited or deleted", async () => {
+  const f = fixture({ allowed: false });
+  await assert.rejects(f.editWeeklyCertificate(editInput(f)), /cannot manage/);
+  await assert.rejects(f.deleteWeeklyCertificate(f.input), /cannot manage/);
+  const g = fixture();
+  g.award.badgeKey = "HELPER";
+  await assert.rejects(g.editWeeklyCertificate(editInput(g)), /not found/);
+  await assert.rejects(g.deleteWeeklyCertificate(g.input), /not found/);
+  g.award.badgeKey = "MUMIN_OF_WEEK"; g.award.revokedAt = new Date();
+  await assert.rejects(g.editWeeklyCertificate(editInput(g)), /not found/);
+  assert.equal(g.isDeleted(), false);
+});
+
+test("invalid artwork, reason, name, or future/non-Monday week fails before any certificate mutation", async () => {
+  const f = fixture();
+  for (const [change, message] of [
+    [{ certificateKind: "invalid" }, /Mumin or Mumina/],
+    [{ evidence: "short" }, /12 to 240/],
+    [{ recipientName: "" }, /1 to 80/],
+    [{ featuredWeek: "2099-01-05" }, /valid current or past week/],
+    [{ featuredWeek: "2026-01-13" }, /starting on Monday/],
+  ]) await assert.rejects(f.editWeeklyCertificate(editInput(f, change)), message);
+  assert.equal(f.award.recipientName, "Original name");
+  assert.equal(f.award.evidence, "Kindness in class");
+  assert.equal(f.certificateManagementErrorMessage({ code: "P2002" }), "A certificate already exists for this recipient and week.");
 });
