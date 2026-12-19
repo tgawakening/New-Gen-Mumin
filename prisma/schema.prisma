@@ -303,6 +303,62 @@ model AcademicTerm {
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
   schedules ClassSchedule[]
+  evaluationCampaign TermEvaluationCampaign?
+}
+
+enum TermEvaluationCampaignStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+enum TermEvaluationStatus {
+  DRAFT
+  SUBMITTED
+  WITHDRAWN
+}
+
+model TermEvaluationCampaign {
+  id        String                       @id @default(cuid())
+  termId    String                       @unique
+  deadline  DateTime
+  status    TermEvaluationCampaignStatus @default(DRAFT)
+  createdAt DateTime                     @default(now())
+  updatedAt DateTime                     @updatedAt
+  term      AcademicTerm                 @relation(fields: [termId], references: [id], onDelete: Restrict)
+  evaluations TermEvaluation[]
+}
+
+model TermEvaluation {
+  id          String               @id @default(cuid())
+  campaignId  String
+  teacherId   String
+  studentId   String
+  programId   String
+  status      TermEvaluationStatus @default(DRAFT)
+  answers     Json
+  working     Json?
+  version     Int                  @default(1)
+  reopened    Boolean              @default(false)
+  submittedAt DateTime?
+  updatedAt   DateTime             @updatedAt
+  campaign    TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  revisions   TermEvaluationRevision[]
+
+  @@unique([campaignId, teacherId, studentId, programId], map: "TermEvaluation_assignment_key")
+  @@index([campaignId, studentId])
+}
+
+model TermEvaluationRevision {
+  id           String         @id @default(cuid())
+  evaluationId String
+  actorUserId  String
+  action       String
+  snapshot     Json
+  createdAt    DateTime       @default(now())
+  evaluation   TermEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Restrict)
+
+  @@index([evaluationId, createdAt])
 }
 
 model ClassSchedule {

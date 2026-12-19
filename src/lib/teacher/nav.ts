@@ -22,6 +22,7 @@ export function getTeacherNavItems() {
     { label: "Missions & Sunnah", href: "/teacher/missions", icon: "quiz" },
     { label: "Fardh Tracker", href: "/teacher/fardh-tracker", icon: "check" },
     { label: "Reports", href: "/teacher/reports", icon: "reports" },
+    { label: "Term-End Evaluations", href: "/teacher/term-evaluations", icon: "reports" },
     { label: "Profile", href: "/teacher/profile", icon: "profile" },
   ];
 }
