@@ -9,7 +9,14 @@ export function canAwardWeeklyCertificates(user: CertificateActor) {
     || (user.role === "COMMUNICATIONS" && email === MALIHA_CERTIFICATE_EMAIL && user.status === "ACTIVE");
 }
 
+/** Active administrators already oversee recognition and point corrections.
+ * Keep creation permissions separate from editing/deleting existing certificates. */
+export function canManageWeeklyCertificates(user: CertificateActor) {
+  return user.status === "ACTIVE" && (user.role === "ADMIN" || canAwardWeeklyCertificates(user));
+}
+
 export function weeklyCertificateSignatory(author: { firstName: string; lastName?: string | null; email?: string } | null) {
   if (author?.email?.trim().toLowerCase() === MALIHA_CERTIFICATE_EMAIL) return "Sister Saba";
   return author ? `${author.firstName} ${author.lastName ?? ""}`.trim() : "Gen-Mumin Faculty";
 }
+

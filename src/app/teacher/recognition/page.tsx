@@ -10,7 +10,7 @@ import { CertificatePublicField, CertificatePublicationControl, HideWeeklyCertif
 import { certificatePublicationErrorMessage, setCertificatePublication } from "@/lib/community/certificate-publication";
 import { refreshCertificatePortals } from "@/app/teacher/certificate-actions";
 import { BADGE_POINT_BONUSES } from "@/lib/community/recognition-points";
-import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
+import { canAwardWeeklyCertificates, canManageWeeklyCertificates } from "@/lib/teacher/recognition-permissions";
 import { AwardBadgeForm } from "@/components/dashboard/teacher/AwardBadgeForm";
 import { TeacherBadgeOverview } from "@/components/dashboard/teacher/TeacherBadgeOverview";
 import { RecognitionWeekSelector } from "@/components/dashboard/teacher/RecognitionWeekSelector";
@@ -180,6 +180,7 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
         certificateTab ? { label: "Print / PDF", value: "Included", hint: "Open after awarding." } : { label: "Badge guide", value: "Below", hint: "See what each badge recognises." },
       ]} />
 
+      {certificateTab ? <a href="#weekly-certificate-history" className="inline-flex w-fit rounded-full border border-[#d8a657] bg-white px-5 py-3 text-sm font-bold text-[#172b49]">Manage existing certificates ↓</a> : null}
       {certificateTab ? <TeacherSection eyebrow="Weekly recognition" title="Award Mumin of the Week">
         <div className="mb-5 grid gap-3 rounded-[24px] border border-[#f0cd89] bg-gradient-to-r from-[#fff8e8] to-[#fffdf8] p-5 sm:grid-cols-[auto_1fr]">
           <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#172b49] text-[#f7bd59]"><Award className="h-7 w-7" /></span>
@@ -205,8 +206,9 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
         <AwardBadgeForm key={selectedBadge} action={nominate} students={students.map(student => ({ id: student.id, name: student.name }))} badges={MANUAL} bonuses={BONUS} initialBadge={selectedBadge ?? ""} />
       </TeacherSection>}
       {!certificateTab ? <TeacherBadgeOverview canAwardCertificates={canAwardCertificates} /> : null}
-      {!communications ? <RosterAwards students={students.map(({ id, name }) => ({ id, name }))} filters={params} /> : null}
+      {!communications ? <RosterAwards students={students.map(({ id, name }) => ({ id, name }))} filters={params} manageCertificates={canManageWeeklyCertificates(session.user)} /> : null}
       {certificateTab ? <HideWeeklyCertificates /> : null}
+      <div id={certificateTab ? "weekly-certificate-history" : undefined} className="scroll-mt-24">
       <TeacherSection eyebrow="Teacher award history" title={certificateTab ? "Weekly certificate history" : "My recent student badges"}>
         <p className="mb-4 text-sm leading-6 text-[#617184]">{certificateTab ? "Edit or delete existing weekly certificates. Deletion reverses the associated Qabila points." : "Remove an award you created while testing and reverse its associated House points."}</p>
         <div className="grid gap-3">
@@ -220,7 +222,9 @@ export default async function TeacherRecognitionPage({ searchParams }: Props) {
           {!recentAwards.length ? <p className="rounded-2xl bg-[#f8fafc] p-5 text-sm text-[#617184]">You have not assigned any certificates or badges yet.</p> : null}
         </div>
       </TeacherSection>
+      </div>
     </DashboardFrame>
   );
 }
+
 
