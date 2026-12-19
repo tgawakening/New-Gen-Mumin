@@ -13,8 +13,15 @@ async function requireAdministrator() {
   return session.user.id;
 }
 
-function done(campaign: string, message: string): never {
-  redirect(adminEvaluationPath + "?" + new URLSearchParams({ campaign, message }));
+function done(campaign: string, message: string, returnFilters?: FormData): never {
+  const params = new URLSearchParams({ campaign, message });
+  if (returnFilters) {
+    for (const key of ["view", "teacher", "programme", "class", "student", "status"]) {
+      const value = returnFilters.get(key);
+      if (typeof value === "string" && value.length > 0 && value.length <= 300) params.set(key, value);
+    }
+  }
+  redirect(adminEvaluationPath + "?" + params);
 }
 
 export async function createEvaluationTerm(form: FormData) {
@@ -63,7 +70,7 @@ export async function reopenEvaluation(form: FormData) {
     await tx.termEvaluationRevision.create({ data: { evaluationId: id, actorUserId, action: "reopen", snapshot: { status: row.status } } });
     return true;
   });
-  done(campaignId, found ? "Evaluation reopened for the assigned teacher." : "Evaluation unavailable.");
+  done(campaignId, found ? "Evaluation reopened for the assigned teacher." : "Evaluation unavailable.", form);
 }
 
 export async function remindEvaluationTeachers(form: FormData) {
