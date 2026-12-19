@@ -30,13 +30,67 @@ function fixture({ parent = false, allowed = true, published = false, delegate =
     parentProfile: { findUnique: async () => ({ id: 'mum', userId: 'mother', user: { email: 'mum@example.com', firstName: 'Mum' } }) },
     parentStudent: { findMany: async () => links },
     housePointLedger: { createMany: async ({ data }) => { for (const row of data) { const key = row.studentId === 'child' ? row.sourceId : `${row.sourceId}:${row.studentId}`; if (!ledger.has(key)) ledger.set(key, row); } }, deleteMany: async () => ledger.clear() },
-    notification: { createMany: async ({ data }) => notices.push(...data), deleteMany: async () => { notices.length = 0; } },
+    notification: { createMany: async ({ data }) => {
+      for (const row of data) assert.ok(Array.from(row.body).length <= 191, 'Notification.body exceeds the database limit');
+      return notices.push(...data);
+    }, deleteMany: async () => { notices.length = 0; } },
   };
   db.$transaction = async fn => fn(db);
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, require: id => ({ 'server-only': {}, './qabilas': qabilasModule, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/community/certificate-publication.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Error, require: id => ({ 'server-only': {}, './qabilas': qabilasModule, '@/lib/db': { db }, '@/lib/community/mum-certificate-points':sharesModule, '@/lib/teacher/weekly-certificate-parents': { getWeeklyCertificateParents: async () => [{ id: 'mum', children: links.map(link => ({ id: link.studentId })) }] }, '@/lib/teacher/recognition-permissions': permission, '@/lib/email/notifications': { sendParentRecognitionEmail: async x => emails.push(x), sendRecognitionEarnedEmail: async x => emails.push(x) } })[id] });
   return { ...exports, db, award, student, actor: user, links, ledger, notices, emails, locks, input: { userId: 'teacher', awardId: 'award', parent, isPublic: true } };
 }
+
+test('long Guardian certificate reason publishes successfully without truncating the certificate or email', async () => {
+  const f = fixture({ parent: true });
+  const reason = 'Outstanding encouragement, care and active support for Islamic learning. '.repeat(4).slice(0, 240);
+  assert.ok(reason.length > 191);
+  Object.assign(f.award, { badgeKey: 'GUARDIAN_OF_WEEK', title: 'Guardian of the Week', evidence: reason });
+  await f.setCertificatePublication(f.input);
+  assert.equal(f.award.isPublic, true);
+  assert.equal(f.award.evidence, reason);
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].href, '/parent-certificates/code');
+  assert.ok(f.notices[0].body.endsWith('…'));
+  assert.ok(Array.from(f.notices[0].body).length <= 191);
+  assert.equal(f.emails[0].evidence, reason);
+  await f.setCertificatePublication(f.input);
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.emails.length, 1);
+});
+
+test('long teacher Guardian certificate preserves the full reason and the assigned Qabila points', async () => {
+  const f = fixture({ parent: true });
+  const reason = 'Exceptional initiative and support. '.repeat(8).slice(0, 240);
+  Object.assign(f.award, { parentId: null, teacherId: 'recipient', badgeKey: 'GUARDIAN_OF_WEEK', title: 'Guardian of the Week', evidence: reason });
+  f.db.teacherProfile = { findUnique: async () => ({ userId: 'recipient-user', user: { firstName: 'Teacher', email: 'teacher@example.com' } }) };
+  f.db.communityRoom = { findMany: async () => [{ title: 'Qabila Banu Asad' }] };
+  f.db.houseMembership = { findMany: async () => [{ studentId: 'child', qabilaGroup: 'Qabila Banu Asad', houseId: 'house' }] };
+  await f.setCertificatePublication(f.input);
+  assert.equal(f.award.isPublic, true);
+  assert.equal(f.award.evidence, reason);
+  assert.equal(f.ledger.get('award').points, 150);
+  assert.equal(f.notices[0].userId, 'recipient-user');
+  assert.ok(Array.from(f.notices[0].body).length <= 191);
+  assert.equal(f.emails[0].evidence, reason);
+});
+
+test('visibility failures return safe validation messages instead of raw database errors', () => {
+  const f = fixture();
+  assert.equal(f.certificatePublicationErrorMessage(new Error('Weekly certificate not found.')), 'Weekly certificate not found.');
+  assert.equal(f.certificatePublicationErrorMessage(new Error('Prisma P2000: body too long')), 'Certificate visibility could not be saved. Please try again.');
+});
+
+test('notification previews handle exact length, Unicode and missing evidence', () => {
+  const f = fixture();
+  assert.equal(f.certificateNotificationBody('Short reason', 'Fallback'), 'Short reason');
+  assert.equal(f.certificateNotificationBody('a'.repeat(191), 'Fallback'), 'a'.repeat(191));
+  assert.equal(f.certificateNotificationBody('', 'Fallback'), 'Fallback');
+  const unicode = '✨'.repeat(189) + '🌱'.repeat(8);
+  const result = f.certificateNotificationBody(unicode, 'Fallback');
+  assert.equal(Array.from(result).length, 191);
+  assert.equal(result, '✨'.repeat(189) + '🌱…');
+});
 
 test('publishing a Guardian certificate notifies the family without applying Mum points', async () => {
   const f = fixture({ parent: true });
