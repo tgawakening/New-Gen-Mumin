@@ -23,6 +23,34 @@ export function evaluationCounts(rows: Pick<AdminEvaluationRow, "eligible" | "st
   };
 }
 
+const responsePriority = (row: AdminEvaluationRow) => row.eligible
+  ? row.status === "SUBMITTED" ? 0 : row.status === "DRAFT" ? 1 : 2
+  : 3;
+
+function orderedResponses(rows: AdminEvaluationRow[]) {
+  return [...rows].sort((a, b) => responsePriority(a) - responsePriority(b)
+    || a.studentName.localeCompare(b.studentName) || a.teacherName.localeCompare(b.teacherName)
+    || a.programme.localeCompare(b.programme) || a.key.localeCompare(b.key));
+}
+
+/** Group on stable IDs, not names; each source programme remains distinct. */
+export function groupEvaluationsByTeacher(rows: AdminEvaluationRow[]) {
+  return [...Map.groupBy(rows, row => row.teacherId)].map(([id, teacherRows]) => ({
+    id, name: teacherRows[0].teacherName, rows: teacherRows,
+    programmes: [...Map.groupBy(teacherRows, row => row.programId)].map(([programId, programRows]) => ({
+      id: programId, name: programRows[0].programme, rows: orderedResponses(programRows),
+    })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+  })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export function groupEvaluationsByStudent(rows: AdminEvaluationRow[]) {
+  return [...Map.groupBy(rows, row => row.studentId)].map(([id, studentRows]) => ({
+    id, name: studentRows[0].studentName,
+    rows: [...studentRows].sort((a, b) => Number(b.eligible) - Number(a.eligible)
+      || a.programme.localeCompare(b.programme) || a.teacherName.localeCompare(b.teacherName) || a.key.localeCompare(b.key)),
+  })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 function csvCell(value: string) {
   const safe = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
   return '"' + safe.replace(/"/g, '""') + '"';

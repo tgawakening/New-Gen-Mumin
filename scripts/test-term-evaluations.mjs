@@ -277,6 +277,33 @@ test('admin completion uses eligible relationships and CSV includes only submitt
   assert.equal(report.parseEvaluationDeadline('2026-02-30T20:00'), null);
 });
 
+test('admin reporting groups deterministically by teacher, programme and student while preserving history', () => {
+  const report = load('src/lib/term-evaluations/reporting.ts', { './questionnaire': questions });
+  const base = { eligible: true, status: 'PENDING', classes: [], priorProgrammeResponse: false };
+  const rows = [
+    { ...base, key: 'b-seerah-z', teacherId: 'b', teacherName: 'Teacher B', programId: 'seerah', programme: 'Seerah', studentId: 'z', studentName: 'Learner Z' },
+    { ...base, key: 'a-arabic-z', teacherId: 'a', teacherName: 'Teacher A', programId: 'arabic', programme: 'Arabic', studentId: 'z', studentName: 'Learner Z' },
+    { ...base, key: 'a-seerah-a', teacherId: 'a', teacherName: 'Teacher A', programId: 'seerah', programme: 'Seerah', studentId: 'a', studentName: 'Learner A', status: 'DRAFT' },
+    { ...base, key: 'a-arabic-a', teacherId: 'a', teacherName: 'Teacher A', programId: 'arabic', programme: 'Arabic', studentId: 'a', studentName: 'Learner A', status: 'SUBMITTED' },
+    { ...base, key: 'a-history', teacherId: 'a', teacherName: 'Teacher A', programId: 'arabic', programme: 'Arabic', studentId: 'old', studentName: 'A Former Learner', eligible: false, priorProgrammeResponse: true, status: 'SUBMITTED' },
+  ];
+  const teachers = report.groupEvaluationsByTeacher(rows);
+  assert.equal(teachers.map(item => item.id).join(','), 'a,b');
+  assert.equal(teachers[0].programmes.map(item => item.name).join(','), 'Arabic,Seerah');
+  assert.equal(teachers[0].programmes[0].rows.map(item => item.key).join(','), 'a-arabic-a,a-arabic-z,a-history');
+  assert.equal(report.evaluationCounts(teachers[0].rows).expected, 3);
+  assert.equal(report.evaluationCounts(teachers[0].rows).submitted, 1);
+  const selected = report.groupEvaluationsByTeacher(report.filterEvaluations(rows, { teacher: 'a', programme: 'seerah', status: 'DRAFT' }));
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].programmes.length, 1);
+  assert.equal(selected[0].programmes[0].rows[0].key, 'a-seerah-a');
+  const students = report.groupEvaluationsByStudent(rows);
+  const learnerZ = students.find(item => item.id === 'z');
+  assert.equal(learnerZ.rows.map(item => item.teacherName + ':' + item.programme).join(','), 'Teacher A:Arabic,Teacher B:Seerah');
+  assert.equal(students.flatMap(item => item.rows).length, rows.length);
+  assert.equal(teachers.flatMap(item => item.programmes.flatMap(programme => programme.rows)).length, rows.length);
+});
+
 test('submit and next advances to an editable pending student and falls back to outstanding drafts', () => {
   const rows = [
     { key: 'before', status: 'PENDING', editable: true },
