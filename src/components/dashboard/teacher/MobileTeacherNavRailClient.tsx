@@ -6,7 +6,7 @@ import { TeacherNavLinkClient } from "@/components/dashboard/teacher/TeacherNavL
 import type { NavActivity } from "@/lib/notifications/navigation";
 
 type NavItem = { label: string; href: string; icon?: string; activity?: NavActivity };
-const PRIMARY_HREFS = new Set(["/teacher/recognition", "/teacher/course-builder", "/teacher/homework", "/teacher/materials"]);
+const PRIMARY_HREFS = new Set(["/teacher/term-evaluations", "/teacher/recognition", "/teacher/course-builder", "/teacher/homework", "/teacher/materials"]);
 const PRIMARY_LABELS = new Set(["Dashboard", "Live Sessions", "Live Points & Recognition", "Attendance", "Qabila Community", "Quizzes", "Missions & Sunnah", "Fardh Tracker"]);
 export function MobileTeacherNavRailClient({ navItems }: { navItems: NavItem[] }) {
   const [expanded, setExpanded] = useState(false);
