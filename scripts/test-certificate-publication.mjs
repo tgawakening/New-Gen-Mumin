@@ -435,3 +435,42 @@ test("invalid artwork, reason, name, or future/non-Monday week fails before any 
   assert.equal(f.award.evidence, "Kindness in class");
   assert.equal(f.certificateManagementErrorMessage({ code: "P2002" }), "A certificate already exists for this recipient and week.");
 });
+
+
+test("active admins manage existing weekly certificates without gaining award creation or publication permission", async () => {
+  const f = fixture();
+  f.actor.role = "ADMIN"; f.actor.email = "admin@example.com";
+  assert.equal(permission.canManageWeeklyCertificates(f.actor), true);
+  assert.equal(permission.canAwardWeeklyCertificates(f.actor), false);
+  await assert.rejects(f.setCertificatePublication(f.input), /cannot manage/);
+  await f.editWeeklyCertificate(editInput(f, { certificateKind: "girl" }));
+  assert.equal(f.award.title, "Mumina of the Week");
+  await f.editWeeklyCertificate(editInput(f, { certificateKind: "boy" }));
+  assert.equal(f.award.title, "Mumin of the Week");
+  assert.equal(f.award.certificateCode, "code");
+  await f.deleteWeeklyCertificate(f.input);
+  assert.ok(f.isDeleted());
+});
+
+test("inactive admins and family accounts cannot use weekly management actions", async () => {
+  for (const [role, status] of [["ADMIN", "SUSPENDED"], ["PARENT", "ACTIVE"], ["STUDENT", "ACTIVE"], ["TEACHER", "SUSPENDED"]]) {
+    const f = fixture();
+    Object.assign(f.actor, { role, status });
+    assert.equal(permission.canManageWeeklyCertificates(f.actor), false);
+    await assert.rejects(f.editWeeklyCertificate(editInput(f)), /cannot manage/);
+    await assert.rejects(f.deleteWeeklyCertificate(f.input), /cannot manage/);
+    assert.equal(f.isDeleted(), false);
+  }
+});
+
+test("admin weekly certificate management is exposed in history and on the actual certificate, not ordinary badge previews", () => {
+  const history = fs.readFileSync("src/app/admin/rewards/history/page.tsx", "utf8");
+  const preview = fs.readFileSync("src/app/certificates/[code]/page.tsx", "utf8");
+  const actions = fs.readFileSync("src/app/teacher/certificate-actions.ts", "utf8");
+  assert.match(history, /weekly && !a\.revokedAt && manageCertificates/);
+  assert.match(history, /<CertificateManagement id=\{a\.id\}/);
+  assert.match(preview, /award\.badgeKey === "MUMIN_OF_WEEK" && canManageWeeklyCertificates/);
+  assert.match(preview, /<CertificateManagement id=\{award\.id\}/);
+  assert.match(actions, /role === "ADMIN"\) return "\/admin\/rewards\/history\?tab=recognition&"/);
+  assert.match(actions, /edited\.certificateCode/);
+});
