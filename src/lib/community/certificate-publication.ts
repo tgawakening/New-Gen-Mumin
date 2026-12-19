@@ -6,6 +6,26 @@ import { canAwardWeeklyCertificates } from "@/lib/teacher/recognition-permission
 import { sendRecognitionEarnedEmail, sendParentRecognitionEmail } from "@/lib/email/notifications";
 import { mumCertificateShares } from "@/lib/community/mum-certificate-points";
 
+// Notification.body uses MySQL's default Prisma String limit (191 characters).
+// Preserve the full evidence on the certificate and in email; only shorten the
+// notification preview. Array.from avoids splitting surrogate pairs.
+export function certificateNotificationBody(evidence: string | null | undefined, description: string) {
+  const value = evidence || description;
+  const characters = Array.from(value);
+  return characters.length <= 191 ? value : characters.slice(0, 190).join("").trimEnd() + "…";
+}
+
+export function certificatePublicationErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  const known = [
+    "You cannot manage weekly certificates.",
+    "Weekly certificate not found.",
+    "Assign every linked child to a Qabila before publishing this Mum certificate. Its 150 points cannot be shared yet.",
+    "Assign every recipient to a Qabila before publishing this weekly certificate. Its 150 points cannot be credited yet.",
+  ];
+  return known.includes(message) ? message : "Certificate visibility could not be saved. Please try again.";
+}
+
 // A single switch controls family visibility, notifications and the Qabila credit.
 // Lock the award so concurrent publish requests cannot duplicate notifications.
 export async function setCertificatePublication(input: { userId: string; awardId: string; parent: boolean; isPublic: boolean }) {
@@ -87,7 +107,7 @@ export async function setCertificatePublication(input: { userId: string; awardId
       recipientMap.set(recipient.userId, existing ? { ...existing, pointsBonus: existing.pointsBonus + recipient.pointsBonus } : recipient);
     }
     const recipients = [...recipientMap.values()];
-    if (changed && recipients.length) await tx.notification.createMany({ data: recipients.map(recipient => ({ userId: recipient.userId, title: `${award.title} certificate published!`, body: award.evidence || award.description, href })) });
+    if (changed && recipients.length) await tx.notification.createMany({ data: recipients.map(recipient => ({ userId: recipient.userId, title: `${award.title} certificate published!`, body: certificateNotificationBody(award.evidence, award.description), href })) });
     return { changed, award, recipients, href };
   });
   if (input.isPublic && result.changed) await Promise.allSettled(result.recipients.filter(recipient => !recipient.email.toLowerCase().endsWith("@genmumin.local")).map(recipient => input.parent
