@@ -107,7 +107,7 @@ export function TermEvaluationWorkspace({ campaignId, term, deadline, initialRow
       <p>Submission target: {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Karachi" }).format(new Date(deadline))} PKT. Submissions remain available until the campaign is closed.</p>
       <p>{rows.length} assigned · {completed} submitted · {drafts} drafts · {rows.filter(isPendingEvaluation).length} pending</p>
       <progress className="block w-full accent-[#22304a]" aria-label="Evaluation completion" value={completed} max={Math.max(1, rows.length)} />
-      {universal && <p className="text-sm text-slate-600">Complete one overall evaluation per learner across your assigned programmes.</p>}
+      {universal && <p className="text-sm text-slate-600">Complete one evaluation per learner enrolled in the Seerah programme.</p>}
       <div className={universal ? "grid gap-3" : "grid gap-3 sm:grid-cols-3"}>
         <label>Student search<input className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
         {!universal && <><label>Programme<select className={field} value={programme} onChange={event => { setProgramme(event.target.value); setClassId(""); }}><option value="">All programmes</option>{programmes.map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>

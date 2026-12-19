@@ -1,9 +1,10 @@
 export const teacherEvaluationPath = "/teacher/term-evaluations";
 export const adminEvaluationPath = "/admin/term-reporting";
 
-// Stable scope for Sir Mehran’s single overall evaluation per learner.
+// Stable scope for Sir Mehran’s single Seerah evaluation per learner.
+// Keep this identifier unchanged to preserve previously saved evaluations.
 export const universalEvaluationProgramId = "universal:mehran";
-export const universalEvaluationProgramme = "Universal evaluation";
+export const universalEvaluationProgramme = "Seerah";
 
 export const evaluationQuestions = [
   { key: "character", title: "Character & Adab", prompt: "How consistently does the student demonstrate respect, honesty, responsibility and the Islamic values taught during the term?", options: ["Consistently demonstrated", "Usually demonstrated", "Still developing", "Requires further guidance", "Insufficient observation"] },

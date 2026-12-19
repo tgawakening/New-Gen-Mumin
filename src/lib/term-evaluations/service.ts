@@ -32,19 +32,28 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
     },
   });
   const resolve = createReadOnlyRosterResolver();
-  const assignments = teachers.flatMap(teacher => scopeTeacherAssignments(teacher.user, teacher.programAssignments).map(({ program }) => ({
-    teacher, program, classes: teacher.classSchedules.filter(schedule => schedule.programId === program.id &&
-      isLiveClassVisibleToStudents(schedule.title) && !isParentalLiveClass(schedule.title)),
-  })));
+  const assignments = teachers.flatMap(teacher => scopeTeacherAssignments(teacher.user, teacher.programAssignments)
+    // This is an evaluation-only scope. Other teaching permissions stay intact.
+    .filter(({ program }) => !isUniversalEvaluationTeacher(teacher.user) || /^seerah(?:-|$)/i.test(program.slug.trim()))
+    .map(({ program }) => ({
+      teacher, program, classes: teacher.classSchedules.filter(schedule => schedule.programId === program.id &&
+        isLiveClassVisibleToStudents(schedule.title) && !isParentalLiveClass(schedule.title)),
+    })));
   const schedules = assignments.flatMap(assignment => assignment.classes);
   if (schedules.length) await resolve.preload(schedules.map(schedule => schedule.id));
   const rows: Assignment[] = [];
   const universalRows = new Map<string, Assignment>();
   for (const { teacher, program, classes } of assignments) {
-    const rosterIds = await resolve.read.teacher(teacher.id, program.id);
+    const seerahReview = isUniversalEvaluationTeacher(teacher.user);
+    // Sir Mehran reviews every eligible Seerah learner, including those not
+    // assigned to his individual classes. Do not add learners from other programmes.
+    const rosterIds = seerahReview
+      ? (await resolve.read.eligible(program.id)).map(student => student.id)
+      : await resolve.read.teacher(teacher.id, program.id);
     const studentClasses = new Map<string, Array<{ id: string; title: string }>>(rosterIds.map(id => [id, []]));
     for (const schedule of classes) {
       for (const id of await resolve(schedule.id)) {
+        if (seerahReview && !studentClasses.has(id)) continue;
         const current = studentClasses.get(id) ?? [];
         current.push({ id: schedule.id, title: cleanLiveClassTitle(schedule.title) });
         studentClasses.set(id, current);
@@ -56,11 +65,11 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
         teacherName: personName(teacher.user), studentId, programId: program.id,
         programme: program.title, classes: classList,
       };
-      if (!isUniversalEvaluationTeacher(teacher.user)) {
+      if (!seerahReview) {
         rows.push(row);
         continue;
       }
-      // Scope is still restricted to the existing authorised roster above.
+      // Keep the previously deployed stable key so saved evaluations stay attached.
       const unified = { ...row, programId: universalEvaluationProgramId, programme: universalEvaluationProgramme };
       const key = assignmentKey(unified);
       const existing = universalRows.get(key);
