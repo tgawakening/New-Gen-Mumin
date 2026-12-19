@@ -3,9 +3,15 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { cleanLiveClassTitle, createReadOnlyRosterResolver, isLiveClassVisibleToStudents, isParentalLiveClass } from "@/lib/live-classes/service";
 import { scopeTeacherAssignments } from "@/lib/teacher/programme-scope";
-import { evaluationAnswers, validateEvaluation } from "./questionnaire";
+import { evaluationAnswers, universalEvaluationProgramId, universalEvaluationProgramme, validateEvaluation } from "./questionnaire";
 
 type TermWindow = { id: string; startDate: Date; endDate: Date };
+type Assignment = { teacherId: string; teacherUserId: string; teacherName: string; studentId: string; programId: string; programme: string; classes: Array<{ id: string; title: string }> };
+
+function isUniversalEvaluationTeacher(user: { firstName: string; lastName: string | null; email: string }) {
+  return user.email?.trim().toLowerCase() === "mehranraziq@gmail.com"
+    || [user.firstName, user.lastName].filter(Boolean).join(" ").trim().toLowerCase().replace(/\s+/g, " ") === "mehran raziq";
+}
 const termInclude = { term: true } as const;
 const teacherWhere = { isActive: true, user: { role: "TEACHER", status: "ACTIVE" } } satisfies Prisma.TeacherProfileWhereInput;
 
@@ -32,7 +38,8 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
   })));
   const schedules = assignments.flatMap(assignment => assignment.classes);
   if (schedules.length) await resolve.preload(schedules.map(schedule => schedule.id));
-  const rows = [];
+  const rows: Assignment[] = [];
+  const universalRows = new Map<string, Assignment>();
   for (const { teacher, program, classes } of assignments) {
     const rosterIds = await resolve.read.teacher(teacher.id, program.id);
     const studentClasses = new Map<string, Array<{ id: string; title: string }>>(rosterIds.map(id => [id, []]));
@@ -44,11 +51,25 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
       }
     }
     for (const [studentId, classList] of studentClasses) {
-      rows.push({
+      const row = {
         teacherId: teacher.id, teacherUserId: teacher.userId,
         teacherName: personName(teacher.user), studentId, programId: program.id,
         programme: program.title, classes: classList,
-      });
+      };
+      if (!isUniversalEvaluationTeacher(teacher.user)) {
+        rows.push(row);
+        continue;
+      }
+      // Scope is still restricted to the existing authorised roster above.
+      const unified = { ...row, programId: universalEvaluationProgramId, programme: universalEvaluationProgramme };
+      const key = assignmentKey(unified);
+      const existing = universalRows.get(key);
+      if (existing) {
+        existing.classes = [...new Map([...existing.classes, ...classList].map(item => [item.id, item])).values()];
+      } else {
+        universalRows.set(key, unified);
+        rows.push(unified);
+      }
     }
   }
   const students = rows.length ? await db.studentProfile.findMany({
@@ -70,6 +91,19 @@ function assignmentKey(row: { teacherId: string; studentId: string; programId: s
   return JSON.stringify([row.teacherId, row.studentId, row.programId]);
 }
 
+// Prefer the stable universal record. For learners with pre-existing departmental
+// work, retain the latest submitted assessment (or latest draft) as the active
+// assessment and keep every other record available to administrators as history.
+function evaluationForAssignment<T extends { id: string; teacherId: string; studentId: string; programId: string; status: string; updatedAt: Date }>(
+  row: Pick<Assignment, "teacherId" | "studentId" | "programId">, evaluations: T[],
+) {
+  const exact = evaluations.find(evaluation => assignmentKey(evaluation) === assignmentKey(row));
+  if (exact || row.programId !== universalEvaluationProgramId) return exact;
+  const rank = (status: string) => status === "SUBMITTED" ? 2 : status === "DRAFT" ? 1 : 0;
+  return evaluations.filter(evaluation => evaluation.teacherId === row.teacherId && evaluation.studentId === row.studentId)
+    .sort((a, b) => rank(b.status) - rank(a.status) || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0) || a.id.localeCompare(b.id))[0];
+}
+
 // The target date is advisory. Only campaign controls or individual reopening determine edit access.
 export function canEditEvaluation(campaign: { status: string; deadline: Date }, reopened?: boolean) {
   return campaign.status !== "DRAFT" && (Boolean(reopened) || campaign.status === "OPEN");
@@ -85,9 +119,8 @@ export async function teacherEvaluationData(userId: string, campaignId?: string)
   const roster = await evaluationRoster(campaign.term, userId);
   const teacherId = roster[0]?.teacherId;
   const evaluations = teacherId ? await db.termEvaluation.findMany({ where: { campaignId: campaign.id, teacherId } }) : [];
-  const byKey = new Map(evaluations.map(row => [assignmentKey(row), row]));
   return { campaigns, campaign, rows: roster.map(row => {
-    const evaluation = byKey.get(row.key);
+    const evaluation = evaluationForAssignment(row, evaluations);
     return {
       ...row, status: evaluation?.status ?? "PENDING", version: evaluation?.version ?? 0,
       answers: evaluationAnswers(evaluation?.working ?? evaluation?.answers),
@@ -102,7 +135,7 @@ export async function saveTeacherEvaluation(userId: string, input: {
   const campaign = await db.termEvaluationCampaign.findUnique({ where: { id: input.campaignId }, include: termInclude });
   if (!campaign || campaign.status === "DRAFT") throw new Error("This campaign is unavailable.");
   const row = (await evaluationRoster(campaign.term, userId)).find(item => item.key === input.key);
-  if (!row) throw new Error("You do not have access to this evaluation.");
+  if (!row) throw new Error("You do not have access to this evaluation. If your roster changed, copy any unsaved answers and reload.");
   const answers = evaluationAnswers(input.answers);
   if (Object.values(answers).some(value => value.length > 3000)) throw new Error("An answer exceeds the allowed length.");
   const invalid = input.action === "withdraw" ? null : validateEvaluation(answers, input.action === "submit");
@@ -114,7 +147,10 @@ export async function saveTeacherEvaluation(userId: string, input: {
     await tx.$queryRaw`SELECT id FROM TermEvaluationCampaign WHERE id = ${campaign.id} FOR UPDATE`;
     const [currentCampaign, previous] = await Promise.all([
       tx.termEvaluationCampaign.findUniqueOrThrow({ where: { id: campaign.id } }),
-      tx.termEvaluation.findUnique({ where }),
+      row.programId === universalEvaluationProgramId
+        ? tx.termEvaluation.findMany({ where: { campaignId: campaign.id, teacherId: row.teacherId, studentId: row.studentId } })
+          .then(evaluations => evaluationForAssignment(row, evaluations))
+        : tx.termEvaluation.findUnique({ where }),
     ]);
     if (!canEditEvaluation(currentCampaign, previous?.reopened)) throw new Error("The campaign is closed.");
     if ((previous?.version ?? 0) !== input.version) throw new Error("This evaluation changed in another tab. Your edits are still here. Copy them before reloading.");
@@ -129,6 +165,15 @@ export async function saveTeacherEvaluation(userId: string, input: {
       submittedAt: input.action === "submit" ? new Date() : editingSubmission ? previous!.submittedAt : null,
       reopened: input.action !== "submit" && Boolean(previous?.reopened),
     } as const;
+    // Adopt legacy work inside the campaign lock without replacing its record
+    // or revisions. Once adopted, withdrawal cannot resurrect an older response.
+    if (previous && previous.programId !== identity.programId) {
+      await tx.termEvaluation.update({ where: { id: previous.id }, data: { programId: identity.programId } });
+      await tx.termEvaluationRevision.create({ data: {
+        evaluationId: previous.id, actorUserId: userId, action: "unify",
+        snapshot: { previousProgramId: previous.programId, status: previous.status, answers: previous.answers, working: previous.working },
+      } });
+    }
     const saved = await tx.termEvaluation.upsert({ where, create: { ...identity, ...data }, update: { ...data, version: { increment: 1 } } });
     if (input.action !== "draft") {
       await tx.termEvaluationRevision.create({ data: {
@@ -148,15 +193,17 @@ export async function adminEvaluationData(campaignId: string) {
     db.termEvaluation.findMany({ where: { campaignId } }),
   ]);
   const byKey = new Map(evaluations.map(row => [assignmentKey(row), row]));
-  const eligibleKeys = new Set(roster.map(row => row.key));
-  const former = evaluations.filter(row => !eligibleKeys.has(assignmentKey(row)));
+  const activeEvaluations = new Map(roster.map(row => [row.key, evaluationForAssignment(row, evaluations)]));
+  const activeIds = new Set([...activeEvaluations.values()].flatMap(evaluation => evaluation ? [evaluation.id] : []));
+  const former = evaluations.filter(row => !activeIds.has(row.id));
+  const universalLearners = new Set(roster.filter(row => row.programId === universalEvaluationProgramId).map(row => row.key));
   const [formerStudents, formerTeachers, formerProgrammes] = former.length ? await Promise.all([
     db.studentProfile.findMany({ where: { id: { in: former.map(row => row.studentId) } }, select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } } }),
     db.teacherProfile.findMany({ where: { id: { in: former.map(row => row.teacherId) } }, select: { id: true, userId: true, user: { select: { firstName: true, lastName: true } } } }),
     db.program.findMany({ where: { id: { in: former.map(row => row.programId) } }, select: { id: true, title: true } }),
   ]) : [[], [], []];
   const rows = [
-    ...roster.map(row => ({ ...row, eligible: true })),
+    ...roster.map(row => ({ ...row, eligible: true, priorProgrammeResponse: false })),
     ...former.map(row => {
       const student = formerStudents.find(item => item.id === row.studentId);
       const teacher = formerTeachers.find(item => item.id === row.teacherId);
@@ -164,12 +211,13 @@ export async function adminEvaluationData(campaignId: string) {
         key: assignmentKey(row), teacherId: row.teacherId, teacherUserId: teacher?.userId ?? "",
         teacherName: teacher ? personName(teacher.user) : "Former teacher",
         studentId: row.studentId, studentName: student ? student.displayName || personName(student.user) : "Former learner",
-        programId: row.programId, programme: formerProgrammes.find(item => item.id === row.programId)?.title ?? "Former programme",
+        programId: row.programId, programme: row.programId === universalEvaluationProgramId ? universalEvaluationProgramme : formerProgrammes.find(item => item.id === row.programId)?.title ?? "Former programme",
         classes: [] as Array<{ id: string; title: string }>, eligible: false,
+        priorProgrammeResponse: row.programId !== universalEvaluationProgramId && universalLearners.has(assignmentKey({ ...row, programId: universalEvaluationProgramId })),
       };
     }),
   ].map(row => {
-    const evaluation = byKey.get(row.key);
+    const evaluation = row.eligible ? activeEvaluations.get(row.key) : byKey.get(row.key);
     return { ...row, evaluation, status: evaluation?.status ?? "PENDING" };
   });
   return { campaign, rows };
