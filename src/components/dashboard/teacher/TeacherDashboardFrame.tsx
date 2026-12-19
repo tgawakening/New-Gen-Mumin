@@ -8,6 +8,8 @@ import { PwaInstallPrompt } from "@/components/pwa/PwaInstallPrompt";
 import { MobileTeacherNavRailClient } from "@/components/dashboard/teacher/MobileTeacherNavRailClient";
 import { getCurrentSession } from "@/lib/auth/session";
 import { getNavigationActivity, type NavActivity } from "@/lib/notifications/navigation";
+import { teacherEvaluationNeedsAttention } from "@/lib/term-evaluations/service";
+import { teacherEvaluationPath } from "@/lib/term-evaluations/questionnaire";
 
 type NavItem = {
   label: string;
@@ -145,6 +147,18 @@ export function formatDate(value: Date | null) {
 }
 
 async function TeacherActivityNavigation({ userId, navItems }: { userId?: string; navItems: NavItem[] }) {
- const items = userId ? await getNavigationActivity(userId, navItems) : navItems;
- return <MobileTeacherNavRailClient navItems={items} />;
+  if (!userId) return <MobileTeacherNavRailClient navItems={navItems} />;
+  const [items, needsEvaluation] = await Promise.all([
+    getNavigationActivity(userId, navItems),
+    navItems.some(item => item.href === teacherEvaluationPath)
+      ? teacherEvaluationNeedsAttention(userId).catch(error => {
+        console.error("Term evaluation navigation reminder unavailable", error);
+        return false;
+      })
+      : Promise.resolve(false),
+  ]);
+  const evaluationActivity: NavActivity | undefined = needsEvaluation
+    ? { count: 1, ids: [], tooltip: "Submit your first term-end evaluation", persistent: true }
+    : undefined;
+  return <MobileTeacherNavRailClient navItems={items.map(item => item.href === teacherEvaluationPath ? { ...item, activity: evaluationActivity } : item)} />;
 }
