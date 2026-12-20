@@ -21,17 +21,19 @@ function load(file, dependencies = {}) {
 const full = { ...questions.emptyEvaluation, remarks: 'Encourages peers and can practise reading aloud.',
   ...Object.fromEntries(questions.evaluationQuestions.map(item => [item.key, item.options[0]])) };
 const programA = { id: 'arabic', title: 'Arabic', slug: 'arabic' };
+const programT = { id: 'tajweed', title: 'Tajweed', slug: 'tajweed' };
 const programB = { id: 'seerah', title: 'Seerah', slug: 'seerah' };
 const outside = { id: 'outside', title: 'Outside', slug: 'outside' };
 
-function fixture(single = false, universal = false, initialEvaluations = []) {
+function fixture(single = false, universal = false, initialEvaluations = [], arabicMode = "default") {
   const term = { id: 'term', startDate: new Date('2026-09-01'), endDate: new Date('2026-12-20') };
   const campaign = { id: 'campaign', status: 'OPEN', deadline: new Date('2099-12-20'), term };
   const teacher = {
     id: 'teacher', userId: 'user', user: universal ? { firstName: 'Mehran', lastName: 'Raziq', email: 'mehranraziq@gmail.com' } : { firstName: 'Teacher', lastName: 'One', email: 'teacher@example.com' },
-    programAssignments: (single ? [programA] : [programA, programB, outside]).map(program => ({ program })),
+    programAssignments: (arabicMode === "tajweed-only" ? [programT] : arabicMode === "both" ? [programA, programT, programB, outside] : single ? [programA] : [programA, programB, outside]).map(program => ({ program })),
     classSchedules: [
       { id: 'class-a', programId: programA.id, title: 'Arabic A' },
+      { id: 'class-t', programId: programT.id, title: 'Tajweed A' },
       { id: 'unassigned-class', programId: 'not-permitted', title: 'Other class' },
       { id: 'class-b', programId: programB.id, title: 'Seerah B' },
       { id: 'hidden-class', programId: programA.id, title: 'Hidden' },
@@ -50,7 +52,7 @@ function fixture(single = false, universal = false, initialEvaluations = []) {
     studentProfile: { findMany: async ({ where }) => where.id.in.filter(id => id !== 'suspended').map(id => ({ id, displayName: id })) },
     termEvaluationCampaign: { findUnique: async () => campaign, findUniqueOrThrow: async () => campaign, findMany: async () => [campaign],
       findFirst: async ({ where }) => campaign.status === where.status ? campaign : null },
-    program: { findMany: async ({ where }) => [programA, programB, outside].filter(program => where.id.in.includes(program.id)) },
+    program: { findMany: async ({ where }) => [programA, programT, programB, outside].filter(program => where.id ? where.id.in.includes(program.id) : ['arabic', 'tajweed'].includes(program.slug)) },
     termEvaluation: {
       findUnique: async ({ where }) => records.find(row => matches(row, where.campaignId_teacherId_studentId_programId)),
       findMany: async ({ where }) => records.filter(row => matches(row, where)),
@@ -73,11 +75,11 @@ function fixture(single = false, universal = false, initialEvaluations = []) {
     $transaction: async fn => fn(db),
   };
   const dbNull = Symbol('database null');
-  const group = { 'class-a': ['Learner A', 'suspended'], 'class-b': universal ? ['Learner A', 'Learner B', 'Arabic Only'] : ['Learner A', 'Learner B'], 'unassigned-class': ['Excluded'], 'hidden-class': ['Hidden'] };
+  const group = { 'class-a': ['Learner A', 'suspended'], 'class-t': ['Learner A', 'Tajweed Only'], 'class-b': universal ? ['Learner A', 'Learner B', 'Arabic Only'] : ['Learner A', 'Learner B'], 'unassigned-class': ['Excluded'], 'hidden-class': ['Hidden'] };
   const resolver = Object.assign(async id => group[id], {
     preload: async () => {},
     read: {
-      teacher: async (_teacher, programme) => programme === programA.id ? universal ? ['Learner A', 'Arabic Only'] : ['Learner A'] : [],
+      teacher: async (_teacher, programme) => programme === programA.id ? universal ? ['Learner A', 'Arabic Only'] : ['Learner A'] : programme === programT.id ? ['Learner A', 'Tajweed Only'] : [],
       eligible: async programme => (programme === programB.id ? ['Learner A', 'Learner B', 'Learner C', 'suspended'] : ['Learner A', 'Arabic Only']).map(id => ({ id })),
     },
   });
@@ -95,10 +97,88 @@ test('single and multiple programmes use authorised roster assignments and dedup
   const rows = await multi.service.evaluationRoster(multi.term, 'user');
   assert.equal(rows.length, 3);
   assert.equal(rows.filter(row => row.studentId === 'Learner A').length, 2);
-  assert.equal(rows.find(row => row.programId === 'arabic').classes[0].id, 'class-a');
+  assert.equal(rows.find(row => row.programId === questions.arabicTajweedEvaluationProgramId).classes[0].id, 'class-a');
   assert.equal((await multi.service.evaluationRoster(multi.term, 'other')).length, 0);
   const single = fixture(true);
   assert.equal((await single.service.evaluationRoster(single.term, 'user')).length, 1);
+});
+
+test('Arabic and Tajweed are a single teacher evaluation department with union of authorised rosters', async () => {
+  const f = fixture(false, false, [], 'both');
+  const rows = await f.service.evaluationRoster(f.term, 'user');
+  const department = rows.filter(row => row.programId === questions.arabicTajweedEvaluationProgramId);
+  assert.equal(department.length, 2);
+  assert.ok(department.every(row => row.programme === 'Arabic & Tajweed'));
+  const shared = department.find(row => row.studentId === 'Learner A');
+  assert.equal(shared.classes.map(item => item.id).sort().join(','), 'class-a,class-t');
+  assert.ok(department.some(row => row.studentId === 'Tajweed Only'));
+  assert.ok(!department.some(row => row.studentId === 'Learner B'));
+  const onlyArabic = fixture(true);
+  assert.ok(!(await onlyArabic.service.evaluationRoster(onlyArabic.term, 'user')).some(row => row.studentId === 'Tajweed Only'));
+  const onlyTajweed = fixture(false, false, [], 'tajweed-only');
+  const tajweed = await onlyTajweed.service.evaluationRoster(onlyTajweed.term, 'user');
+  assert.equal(tajweed.length, 2);
+  assert.ok(tajweed.every(row => row.programId === questions.arabicTajweedEvaluationProgramId));
+  assert.ok(tajweed.every(row => row.classes.every(item => item.id === 'class-t')));
+  const input = { key: shared.key, campaignId: 'campaign', version: 0, action: 'submit', answers: full };
+  await assert.rejects(f.service.saveTeacherEvaluation('other', input), /access/);
+  await assert.rejects(onlyArabic.service.saveTeacherEvaluation('user', { ...input, key: department.find(row => row.studentId === 'Tajweed Only').key }), /access/);
+  await f.service.saveTeacherEvaluation('user', input);
+  assert.equal(f.stored().programId, questions.arabicTajweedEvaluationProgramId);
+  assert.equal(f.records.length, 1);
+});
+
+test('combined Arabic and Tajweed preserve legacy submissions, drafts, revisions and separate Seerah', async () => {
+  const legacy = [
+    { id: 'old-arabic', studentId: 'Learner A', programId: 'arabic', status: 'SUBMITTED', version: 3, answers: { ...full, remarks: 'Arabic original' }, submittedAt: new Date('2026-12-18'), updatedAt: new Date('2026-12-18') },
+    { id: 'old-tajweed', studentId: 'Learner A', programId: 'tajweed', status: 'DRAFT', version: 2, answers: { ...full, remarks: 'Tajweed original draft' }, updatedAt: new Date('2026-12-19') },
+    { id: 'seerah-original', studentId: 'Learner A', programId: 'seerah', status: 'SUBMITTED', version: 2, answers: { ...full, remarks: 'Seerah original' }, submittedAt: new Date('2026-12-20'), updatedAt: new Date('2026-12-20') },
+    { id: 'tajweed-only-original', studentId: 'Tajweed Only', programId: 'tajweed', status: 'SUBMITTED', version: 1, answers: full, submittedAt: new Date('2026-12-20'), updatedAt: new Date('2026-12-20') },
+  ];
+  const f = fixture(false, false, legacy, 'both');
+  const row = (await f.service.teacherEvaluationData('user')).rows.find(item => item.studentId === 'Learner A' && item.programId === questions.arabicTajweedEvaluationProgramId);
+  assert.equal(row.status, 'SUBMITTED');
+  assert.equal(row.answers.remarks, 'Arabic original');
+  assert.equal(row.version, 3);
+  let report = await f.service.adminEvaluationData('campaign');
+  const department = report.rows.filter(item => item.programId === questions.arabicTajweedEvaluationProgramId);
+  assert.equal(department.filter(item => item.eligible).length, 2);
+  assert.equal(department.filter(item => item.eligible && item.status === 'SUBMITTED').length, 2);
+  const historical = department.find(item => item.priorProgrammeResponse);
+  assert.equal(historical.evaluation.id, 'old-tajweed');
+  assert.equal(historical.historicalProgramme, 'Tajweed');
+  assert.equal(historical.evaluation.answers.remarks, 'Tajweed original draft');
+  assert.equal(report.rows.find(item => item.programId === 'seerah' && item.studentId === 'Learner A').evaluation.id, 'seerah-original');
+  const input = { key: row.key, campaignId: 'campaign', version: 3, action: 'withdraw', answers: full };
+  await f.service.saveTeacherEvaluation('user', input);
+  assert.equal(f.stored().id, 'old-arabic');
+  assert.equal(f.stored().programId, questions.arabicTajweedEvaluationProgramId);
+  assert.equal(f.revisions[0].snapshot.previousProgramId, 'arabic');
+  assert.equal(f.revisions[0].snapshot.answers.remarks, 'Arabic original');
+  assert.equal((await f.service.teacherEvaluationData('user')).rows.find(item => item.key === row.key).status, 'WITHDRAWN');
+  await f.service.saveTeacherEvaluation('user', { ...input, version: 4, action: 'submit' });
+  assert.equal(f.records.length, 4);
+  report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.filter(item => item.eligible && item.programId === questions.arabicTajweedEvaluationProgramId && item.status === 'SUBMITTED').length, 2);
+  assert.equal(report.rows.find(item => item.priorProgrammeResponse).evaluation.id, 'old-tajweed');
+});
+
+test('two previously submitted course responses remain available but count as one active assessment', async () => {
+  const f = fixture(false, false, [
+    { id: 'arabic-response', studentId: 'Learner A', programId: 'arabic', status: 'SUBMITTED', answers: { ...full, remarks: 'Arabic submitted' }, submittedAt: new Date('2026-12-18'), updatedAt: new Date('2026-12-18') },
+    { id: 'tajweed-response', studentId: 'Learner A', programId: 'tajweed', status: 'SUBMITTED', answers: { ...full, remarks: 'Tajweed submitted' }, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') },
+  ], 'both');
+  const data = await f.service.adminEvaluationData('campaign');
+  const report = load('src/lib/term-evaluations/reporting.ts', { './questionnaire': questions });
+  const groups = report.groupEvaluationsByTeacher(data.rows)[0].programmes;
+  const combined = groups.find(group => group.id === questions.arabicTajweedEvaluationProgramId);
+  assert.equal(combined.name, 'Arabic & Tajweed');
+  assert.equal(groups.filter(group => ['Arabic', 'Tajweed'].includes(group.name)).length, 0);
+  assert.equal(report.evaluationCounts(combined.rows).submitted, 1);
+  assert.equal(combined.rows.find(row => row.eligible && row.studentId === 'Learner A').evaluation.id, 'tajweed-response');
+  assert.equal(combined.rows.find(row => row.priorProgrammeResponse).evaluation.id, 'arabic-response');
+  const csv = report.evaluationCsv(combined.rows, 'Term');
+  assert.ok(csv.includes('Arabic submitted') && csv.includes('Tajweed submitted') && csv.includes('Original course: Arabic'));
 });
 
 test('Sir Mehran reviews all eligible Seerah learners only, including those not in his class roster', async () => {
