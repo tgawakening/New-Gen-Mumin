@@ -9,6 +9,7 @@ import { FormSubmitButton } from "@/components/dashboard/FormSubmitButton";
 import { TeacherDashboardFrame, TeacherSection } from "@/components/dashboard/teacher/TeacherDashboardFrame";
 import { getCurrentSession, getDashboardHome } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { learnerRosterName } from "@/lib/students/roster-name";
 import { getTeacherDashboardData } from "@/lib/teacher/dashboard";
 import { getTeacherNavItems } from "@/lib/teacher/nav";
 import {
@@ -123,7 +124,7 @@ export default async function TeacherScheduleRosterPage({ params, searchParams }
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             {candidates.map((student) => {
-              const studentName = student.displayName || `${student.user.firstName} ${student.user.lastName}`.trim();
+              const studentName = learnerRosterName(student);
               return (
                 <label key={student.id} className="flex cursor-pointer flex-col rounded-2xl border border-[#dce4ed] bg-white p-4 text-sm text-[#22304a] transition hover:border-[#9eb2c8]">
                   <span className="flex items-center gap-3">
