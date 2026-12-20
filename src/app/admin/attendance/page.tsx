@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AdminLoginModal } from "@/components/admin/AdminLoginModal";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { learnerRosterName } from "@/lib/students/roster-name";
 import { getProgramEligibleRosterStudents } from "@/lib/live-classes/service";
 import { attendanceDayKey } from "@/lib/live-classes/attendance-policy";
 import { AdminAttendanceRecovery } from "@/components/admin/AdminAttendanceRecovery";
@@ -12,7 +13,7 @@ export default async function Page({ searchParams }: { searchParams?: Promise<{ 
  const programs=await db.program.findMany({select:{id:true}});
  const names=new Map<string,{id:string;name:string;parents:string;teachers:string[]}>();
  for(const program of programs)for(const student of await getProgramEligibleRosterStudents(program.id,false)){
-  names.set(student.id,{id:student.id,name:student.displayName||`${student.user.firstName} ${student.user.lastName??''}`.trim(),parents:student.parents.map(({parent})=>`${parent.user.firstName} ${parent.user.lastName??''}`.trim()).join(', '),teachers:[]});
+  names.set(student.id,{id:student.id,name:learnerRosterName(student),parents:student.parents.map(({parent})=>`${parent.user.firstName} ${parent.user.lastName??''}`.trim()).join(', '),teachers:[]});
  }
  const rosters=await db.teacherStudentRoster.findMany({where:{studentId:{in:[...names.keys()]}},select:{studentId:true,teacher:{select:{user:{select:{firstName:true,lastName:true}}}}}});
  for(const roster of rosters){const student=names.get(roster.studentId);const name=`${roster.teacher.user.firstName} ${roster.teacher.user.lastName??''}`.trim();if(student&&!student.teachers.includes(name))student.teachers.push(name);}
