@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StudentReportPreview } from "@/components/admin/student-reports/StudentReportPreview";
 import { AdminLoginModal } from "@/components/admin/AdminLoginModal";
 import { CopyEvaluationLink } from "@/components/admin/CopyEvaluationLink";
 import { getCurrentSession } from "@/lib/auth/session";
@@ -24,6 +25,18 @@ function AnswerReview({ value }: { value: unknown }) {
 }
 
 type ReportView = "teachers" | "students";
+function ReportingTabs({ reports, campaign }: { reports: boolean; campaign?: string }) {
+  const query = new URLSearchParams();
+  if (campaign) query.set("campaign", campaign);
+  const evaluationHref = adminEvaluationPath + (query.size ? "?" + query.toString() : "");
+  query.set("tab", "student-reports");
+  const reportsHref = adminEvaluationPath + "?" + query.toString();
+  return <nav aria-label="Term-End Reporting sections" className="flex flex-wrap gap-2">
+    <Link className={tabClass(!reports)} aria-current={!reports ? "page" : undefined} href={evaluationHref}>Teacher Evaluations</Link>
+    <Link className={tabClass(reports)} aria-current={reports ? "page" : undefined} href={reportsHref}>Student Reports</Link>
+  </nav>;
+}
+
 type ResponseContext = { campaignId: string; view: ReportView; filters: EvaluationFilters };
 type ProgrammeGroup = ReturnType<typeof groupEvaluationsByTeacher>[number]["programmes"][number];
 const tabClass = (active: boolean) => "rounded-xl border px-4 py-2 text-sm font-semibold transition " + (active ? "border-[#22304a] bg-[#22304a] text-white" : "border-slate-200 bg-white text-[#22304a] hover:bg-slate-50");
@@ -78,9 +91,15 @@ function ProgrammeResponses({ programme, context }: { programme: ProgrammeGroup;
   </section>;
 }
 
-export default async function AdminTermReporting({ searchParams }: { searchParams: Promise<EvaluationFilters & { campaign?: string; message?: string; view?: string }> }) {
+export default async function AdminTermReporting({ searchParams }: { searchParams: Promise<EvaluationFilters & { campaign?: string; message?: string; view?: string; tab?: string }> }) {
   if ((await getCurrentSession())?.user.role !== "ADMIN") return <AdminLoginModal returnTo="/admin/term-reporting" />;
   const params = await searchParams;
+  // Read-only demo tab: no roster, evaluation or other academic DB queries.
+  if (params.tab === "student-reports") return <div className="section-container space-y-5 py-6 text-[#22304a]">
+    <div><Link href="/admin" className="text-sm underline">Admin dashboard</Link><h1 className="text-2xl font-bold">Term-End Reporting</h1></div>
+    <ReportingTabs reports campaign={params.campaign} />
+    <StudentReportPreview />
+  </div>;
   const terms = await db.academicTerm.findMany({ orderBy: [{ isActive: "desc" }, { endDate: "desc" }], include: { evaluationCampaign: true } });
   const active = terms.find(term => term.evaluationCampaign?.id === params.campaign && params.campaign)
     ?? terms.find(term => term.evaluationCampaign?.status === "OPEN") ?? terms.find(term => term.evaluationCampaign);
@@ -113,6 +132,7 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
 
   return <div className="section-container space-y-5 py-6 text-[#22304a]">
     <div><Link href="/admin" className="text-sm underline">Admin dashboard</Link><h1 className="text-2xl font-bold">Term-End Reporting</h1></div>
+    <ReportingTabs reports={false} campaign={campaign?.id} />
     {params.message && <p role="status" className="rounded-xl bg-emerald-50 p-3">{params.message}</p>}
     <section className={panel}>
       <h2 className="text-lg font-semibold">Evaluation campaigns</h2>
@@ -203,3 +223,4 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
     </section>}
   </div>;
 }
+
