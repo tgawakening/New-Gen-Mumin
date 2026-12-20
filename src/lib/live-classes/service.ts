@@ -4,6 +4,7 @@ import "server-only";
 import { canSeeTeacherProgramme, scopeTeacherAssignments } from "@/lib/teacher/programme-scope";
 
 import { db } from "@/lib/db";
+import { learnerRosterName } from "@/lib/students/roster-name";
 import {
   sendAdminZoomMeetingRequestEmail,
   sendLiveClassScheduledEmail,
@@ -725,9 +726,7 @@ export async function getProgramEligibleRosterStudents(programId: string, repair
       ?? normalizeIdentityPart(student.displayName || `${student.user.firstName} ${student.user.lastName ?? ""}`);
     return identity === "yasher" ? { ...student, displayName: "Yasher Muhammad" } : student;
   }).sort((left, right) => {
-    const leftName = left.displayName || `${left.user.firstName} ${left.user.lastName ?? ""}`.trim() || left.user.email;
-    const rightName = right.displayName || `${right.user.firstName} ${right.user.lastName ?? ""}`.trim() || right.user.email;
-    return leftName.localeCompare(rightName);
+    return learnerRosterName(left).localeCompare(learnerRosterName(right));
   });
 }
 

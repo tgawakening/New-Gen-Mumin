@@ -8,6 +8,7 @@ import { canSeeTeacherProgramme, isSeerahParentalTeacher, scopeTeacherAssignment
 import { cache } from "react";
 
 import { db } from "@/lib/db";
+import { learnerRosterName } from "@/lib/students/roster-name";
 import {
   cleanLiveClassTitle,
   enrollmentMatchesLiveClassAudience,
@@ -404,9 +405,7 @@ export const getTeacherDashboardData = cache(async function getTeacherDashboardD
               student.user.email.toLowerCase(),
               {
                 id: student.id,
-                name:
-                  student.displayName ||
-                  `${student.user.firstName} ${student.user.lastName}`.trim(),
+                name: learnerRosterName(student),
                 email: student.user.email,
                 enrollmentStatus: "ACTIVE",
                 roomAssignment: getStudentRoomAssignment(student.learningNotes, assignment.program.id),

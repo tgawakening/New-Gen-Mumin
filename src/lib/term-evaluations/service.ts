@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { cleanLiveClassTitle, createReadOnlyRosterResolver, isLiveClassVisibleToStudents, isParentalLiveClass } from "@/lib/live-classes/service";
 import { scopeTeacherAssignments } from "@/lib/teacher/programme-scope";
+import { learnerRosterName } from "@/lib/students/roster-name";
 import { arabicTajweedEvaluationProgramId, arabicTajweedEvaluationProgramme, evaluationAnswers, isArabicTajweedProgramme, universalEvaluationProgramId, universalEvaluationProgramme, validateEvaluation } from "./questionnaire";
 
 type TermWindow = { id: string; startDate: Date; endDate: Date };
@@ -97,9 +98,10 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
   }
   const students = rows.length ? await db.studentProfile.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.studentId))] }, user: { status: "ACTIVE" } },
-    select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } },
+    select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } },
+      registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { firstName: true, lastName: true, displayName: true } } },
   }) : [];
-  const names = new Map(students.map(student => [student.id, student.displayName || personName(student.user)]));
+  const names = new Map(students.map(student => [student.id, learnerRosterName(student)]));
   return rows.flatMap(row => {
     const studentName = names.get(row.studentId);
     return studentName ? [{ ...row, studentName, key: assignmentKey(row) }] : [];
@@ -239,7 +241,7 @@ export async function adminEvaluationData(campaignId: string) {
   const universalLearners = new Set(roster.filter(row => row.programId === universalEvaluationProgramId).map(row => row.key));
   const arabicTajweedLearners = new Set(roster.filter(row => row.programId === arabicTajweedEvaluationProgramId).map(row => row.key));
   const [formerStudents, formerTeachers, formerProgrammes] = former.length ? await Promise.all([
-    db.studentProfile.findMany({ where: { id: { in: former.map(row => row.studentId) } }, select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } } }),
+    db.studentProfile.findMany({ where: { id: { in: former.map(row => row.studentId) } }, select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } }, registrationStudents: { orderBy: { createdAt: "desc" }, take: 1, select: { firstName: true, lastName: true, displayName: true } } } }),
     db.teacherProfile.findMany({ where: { id: { in: former.map(row => row.teacherId) } }, select: { id: true, userId: true, user: { select: { firstName: true, lastName: true } } } }),
     db.program.findMany({ where: { id: { in: former.map(row => row.programId) } }, select: { id: true, title: true, slug: true } }),
   ]) : [[], [], []];
@@ -253,7 +255,7 @@ export async function adminEvaluationData(campaignId: string) {
       return {
         key: assignmentKey(row), teacherId: row.teacherId, teacherUserId: teacher?.userId ?? "",
         teacherName: teacher ? personName(teacher.user) : "Former teacher",
-        studentId: row.studentId, studentName: student ? student.displayName || personName(student.user) : "Former learner",
+        studentId: row.studentId, studentName: student ? learnerRosterName(student) : "Former learner",
         // Keep the original key for auditing, but group both courses under one
         // department in admin tabs, filters and exports.
         programId: arabicTajweed ? arabicTajweedEvaluationProgramId : row.programId,

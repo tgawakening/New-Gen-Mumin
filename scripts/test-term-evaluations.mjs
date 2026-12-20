@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as questions from '../src/lib/term-evaluations/questionnaire.ts';
+import * as rosterNames from '../src/lib/students/roster-name.ts';
 import { safeJoinReturn } from '../src/lib/auth/join-return.ts';
 
 function load(file, dependencies = {}) {
@@ -25,7 +26,7 @@ const programT = { id: 'tajweed', title: 'Tajweed', slug: 'tajweed' };
 const programB = { id: 'seerah', title: 'Seerah', slug: 'seerah' };
 const outside = { id: 'outside', title: 'Outside', slug: 'outside' };
 
-function fixture(single = false, universal = false, initialEvaluations = [], arabicMode = "default") {
+function fixture(single = false, universal = false, initialEvaluations = [], arabicMode = "default", displayNames = {}) {
   const term = { id: 'term', startDate: new Date('2026-09-01'), endDate: new Date('2026-12-20') };
   const campaign = { id: 'campaign', status: 'OPEN', deadline: new Date('2099-12-20'), term };
   const teacher = {
@@ -49,7 +50,7 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
       assert.equal(where.user.role, 'TEACHER'); assert.equal(where.user.status, 'ACTIVE');
       return !where.userId || where.userId === teacher.userId ? [teacher] : [];
     } },
-    studentProfile: { findMany: async ({ where }) => where.id.in.filter(id => id !== 'suspended').map(id => ({ id, displayName: id })) },
+    studentProfile: { findMany: async ({ where }) => where.id.in.filter(id => id !== 'suspended').map(id => ({ id, displayName: displayNames[id] ?? id })) },
     termEvaluationCampaign: { findUnique: async () => campaign, findUniqueOrThrow: async () => campaign, findMany: async () => [campaign],
       findFirst: async ({ where }) => campaign.status === where.status ? campaign : null },
     program: { findMany: async ({ where }) => [programA, programT, programB, outside].filter(program => where.id ? where.id.in.includes(program.id) : ['arabic', 'tajweed'].includes(program.slug)) },
@@ -88,9 +89,39 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
     '@/lib/live-classes/service': { cleanLiveClassTitle: value => value, createReadOnlyRosterResolver: () => resolver, isLiveClassVisibleToStudents: title => title !== 'Hidden', isParentalLiveClass: () => false },
     '@/lib/teacher/programme-scope': { scopeTeacherAssignments: (_user, programmes) => programmes.filter(item => item.program !== outside) },
     './questionnaire': questions,
+    '@/lib/students/roster-name': rosterNames,
   });
   return { service, term, campaign, revisions, records, stored: () => stored, reopen: () => { stored.reopened = true; } };
 }
+
+test('roster names remove legacy parent labels without changing meaningful names', () => {
+  const examples = [
+    ['Noor Parent', 'Noor'], ['Meerabparent', 'Meerab'], ['  Noor (PARENT) ', 'Noor'],
+    ['Meerab - Parent', 'Meerab'], ["Noor’s parent", 'Noor'], ['Meerab Fatima', 'Meerab Fatima'],
+    ['Noor ul Ain', 'Noor ul Ain'], ['نور', 'نور'], ['Parent', ''],
+  ];
+  for (const [label, expected] of examples) assert.equal(rosterNames.cleanLearnerRosterName(label), expected);
+  assert.equal(rosterNames.learnerRosterName({ displayName: 'Noor Parent', user: { firstName: 'Different', lastName: 'Guardian' } }), 'Noor');
+  assert.equal(rosterNames.learnerRosterName({ displayName: 'Parent', registrationStudents: [{ firstName: 'Meerab', lastName: 'Fatima' }] }), 'Meerab Fatima');
+  assert.equal(rosterNames.learnerRosterName({ user: { firstName: 'Meerab', lastName: 'Parent' } }), 'Meerab');
+  assert.equal(rosterNames.learnerRosterName({}), 'Learner');
+});
+
+test('teacher and admin evaluation rosters display clean learner names while preserving IDs and submissions', async () => {
+  const original = { id: 'original-response', studentId: 'Learner A', programId: 'arabic', status: 'SUBMITTED', version: 3, answers: full, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') };
+  const history = { id: 'history', studentId: 'Former Learner', programId: 'arabic', status: 'SUBMITTED', answers: full, submittedAt: new Date('2026-12-19'), updatedAt: new Date('2026-12-19') };
+  const f = fixture(false, false, [original, history], 'both', { 'Learner A': 'Noor Parent', 'Tajweed Only': 'Meerabparent', 'Former Learner': 'Former learner parent' });
+  const rows = (await f.service.teacherEvaluationData('user')).rows;
+  const noor = rows.find(row => row.studentId === 'Learner A' && row.programId === questions.arabicTajweedEvaluationProgramId);
+  assert.equal(noor.studentName, 'Noor');
+  assert.equal(noor.status, 'SUBMITTED');
+  assert.equal(noor.key, JSON.stringify(['teacher', 'Learner A', questions.arabicTajweedEvaluationProgramId]));
+  assert.equal(rows.find(row => row.studentId === 'Tajweed Only').studentName, 'Meerab');
+  const report = await f.service.adminEvaluationData('campaign');
+  assert.equal(report.rows.find(row => row.evaluation?.id === 'original-response').studentName, 'Noor');
+  assert.equal(report.rows.find(row => row.evaluation?.id === 'history').studentName, 'Former learner');
+  assert.equal(f.records.length, 2);
+});
 
 test('single and multiple programmes use authorised roster assignments and deduplicate parallel membership', async () => {
   const multi = fixture();
