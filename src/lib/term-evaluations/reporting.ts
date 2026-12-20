@@ -63,7 +63,7 @@ export function evaluationCsv(rows: AdminEvaluationRow[], term: string) {
     if (row.status !== "SUBMITTED" || !row.evaluation) return [];
     const answers = evaluationAnswers(row.evaluation.answers);
     return [[term, row.studentName, row.programme, row.teacherName, row.classes.map(item => item.title).join(" / "),
-      row.eligible ? "Current" : row.priorProgrammeResponse ? "Prior programme response (history)" : "Former", "Submitted", ...evaluationQuestions.map(question => answers[question.key]),
+      row.eligible ? "Current" : (row.priorProgrammeResponse ? "Prior programme response (history)" : "Former") + (row.historicalProgramme ? " · Original course: " + row.historicalProgramme : ""), "Submitted", ...evaluationQuestions.map(question => answers[question.key]),
       answers.homeworkPercentage, answers.homeworkBasis, answers.remarks, row.evaluation.submittedAt?.toISOString() ?? "", row.evaluation.updatedAt.toISOString()]];
   });
   return [header, ...records].map(row => row.map(csvCell).join(",")).join("\r\n");
@@ -75,3 +75,4 @@ export function parseEvaluationDeadline(value: string) {
   if (!Number.isFinite(asUtc.getTime()) || asUtc.toISOString().slice(0, 16) !== value) return null;
   return new Date(value + ":00+05:00");
 }
+
