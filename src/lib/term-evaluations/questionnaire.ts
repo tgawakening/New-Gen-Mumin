@@ -6,6 +6,16 @@ export const adminEvaluationPath = "/admin/term-reporting";
 export const universalEvaluationProgramId = "universal:mehran";
 export const universalEvaluationProgramme = "Seerah";
 
+// Arabic and Tajweed remain separate course enrolments, but are one department
+// for term-end evaluations. Stable across terms and individual course changes.
+export const arabicTajweedEvaluationProgramId = "department:arabic-tajweed";
+export const arabicTajweedEvaluationProgramme = "Arabic & Tajweed";
+
+export function isArabicTajweedProgramme(slug: string) {
+  return /^(arabic|tajweed)(-|$)/i.test(slug.trim());
+}
+
+
 export const evaluationQuestions = [
   { key: "character", title: "Character & Adab", prompt: "How consistently does the student demonstrate respect, honesty, responsibility and the Islamic values taught during the term?", options: ["Consistently demonstrated", "Usually demonstrated", "Still developing", "Requires further guidance", "Insufficient observation"] },
   { key: "development", title: "Personal Development", prompt: "How well does the student demonstrate initiative, self-management, perseverance and willingness to learn from feedback?", options: ["Excellent progress", "Good progress", "Gradual progress", "Requires further support", "Insufficient observation"] },
@@ -62,3 +72,4 @@ export function nextOutstandingEvaluation<T extends { key: string; status: strin
   const available = order.filter(row => row.editable && row.key !== currentKey);
   return available.find(isPendingEvaluation) ?? available.find(row => row.status === "DRAFT");
 }
+

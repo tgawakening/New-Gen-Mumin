@@ -55,7 +55,7 @@ function EvaluationResponse({ row, context }: { row: AdminEvaluationRow; context
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">{row.programme} · {row.teacherName}</h3><ResponseStatus row={row} />
     </div>
-    {!row.eligible && <p className="text-sm text-slate-600">{row.priorProgrammeResponse ? "Prior programme response (history)" : "Former assignment"}</p>}
+    {!row.eligible && <p className="text-sm text-slate-600">{row.priorProgrammeResponse ? "Prior programme response (history)" : "Former assignment"}{row.historicalProgramme ? " · Original course: " + row.historicalProgramme : ""}</p>}
     {row.classes.length > 0 && <p className="text-sm">{row.classes.map(item => item.title).join(", ")}</p>}
     {row.evaluation && <>
       {row.evaluation.submittedAt && <p className="text-sm">Submitted {pakistanDate.format(row.evaluation.submittedAt)} PKT</p>}

@@ -3,10 +3,10 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { cleanLiveClassTitle, createReadOnlyRosterResolver, isLiveClassVisibleToStudents, isParentalLiveClass } from "@/lib/live-classes/service";
 import { scopeTeacherAssignments } from "@/lib/teacher/programme-scope";
-import { evaluationAnswers, universalEvaluationProgramId, universalEvaluationProgramme, validateEvaluation } from "./questionnaire";
+import { arabicTajweedEvaluationProgramId, arabicTajweedEvaluationProgramme, evaluationAnswers, isArabicTajweedProgramme, universalEvaluationProgramId, universalEvaluationProgramme, validateEvaluation } from "./questionnaire";
 
 type TermWindow = { id: string; startDate: Date; endDate: Date };
-type Assignment = { teacherId: string; teacherUserId: string; teacherName: string; studentId: string; programId: string; programme: string; classes: Array<{ id: string; title: string }> };
+type Assignment = { teacherId: string; teacherUserId: string; teacherName: string; studentId: string; programId: string; programme: string; legacyProgramIds?: string[]; classes: Array<{ id: string; title: string }> };
 
 function isUniversalEvaluationTeacher(user: { firstName: string; lastName: string | null; email: string }) {
   return user.email?.trim().toLowerCase() === "mehranraziq@gmail.com"
@@ -39,10 +39,18 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
       teacher, program, classes: teacher.classSchedules.filter(schedule => schedule.programId === program.id &&
         isLiveClassVisibleToStudents(schedule.title) && !isParentalLiveClass(schedule.title)),
     })));
+  // Look up existing course IDs for historical response matching only. Roster
+  // eligibility continues to come from each teacher's authorised assignments.
+  const arabicTajweedIds = assignments.some(({ program }) => isArabicTajweedProgramme(program.slug))
+    ? (await db.program.findMany({
+      where: { OR: [{ slug: "arabic" }, { slug: { startsWith: "arabic-" } }, { slug: "tajweed" }, { slug: { startsWith: "tajweed-" } }] },
+      select: { id: true, slug: true },
+    })).filter(program => isArabicTajweedProgramme(program.slug)).map(program => program.id)
+    : [];
   const schedules = assignments.flatMap(assignment => assignment.classes);
   if (schedules.length) await resolve.preload(schedules.map(schedule => schedule.id));
   const rows: Assignment[] = [];
-  const universalRows = new Map<string, Assignment>();
+  const unifiedRows = new Map<string, Assignment>();
   for (const { teacher, program, classes } of assignments) {
     const seerahReview = isUniversalEvaluationTeacher(teacher.user);
     // Sir Mehran reviews every eligible Seerah learner, including those not
@@ -65,18 +73,24 @@ export async function evaluationRoster(term: TermWindow, userId?: string) {
         teacherName: personName(teacher.user), studentId, programId: program.id,
         programme: program.title, classes: classList,
       };
-      if (!seerahReview) {
+      const arabicTajweed = isArabicTajweedProgramme(program.slug);
+      if (!seerahReview && !arabicTajweed) {
         rows.push(row);
         continue;
       }
-      // Keep the previously deployed stable key so saved evaluations stay attached.
-      const unified = { ...row, programId: universalEvaluationProgramId, programme: universalEvaluationProgramme };
+      // Deduplicate by teacher, learner and evaluation department, retaining
+      // every authorised class. Separate teachers still submit their own work.
+      const unified: Assignment = seerahReview
+        ? { ...row, programId: universalEvaluationProgramId, programme: universalEvaluationProgramme }
+        : { ...row, programId: arabicTajweedEvaluationProgramId, programme: arabicTajweedEvaluationProgramme,
+          legacyProgramIds: [...new Set([...arabicTajweedIds, program.id])] };
       const key = assignmentKey(unified);
-      const existing = universalRows.get(key);
+      const existing = unifiedRows.get(key);
       if (existing) {
         existing.classes = [...new Map([...existing.classes, ...classList].map(item => [item.id, item])).values()];
+        if (unified.legacyProgramIds) existing.legacyProgramIds = [...new Set([...(existing.legacyProgramIds ?? []), ...unified.legacyProgramIds])];
       } else {
-        universalRows.set(key, unified);
+        unifiedRows.set(key, unified);
         rows.push(unified);
       }
     }
@@ -100,16 +114,17 @@ function assignmentKey(row: { teacherId: string; studentId: string; programId: s
   return JSON.stringify([row.teacherId, row.studentId, row.programId]);
 }
 
-// Prefer the stable universal record. For learners with pre-existing departmental
-// work, retain the latest submitted assessment (or latest draft) as the active
-// assessment and keep every other record available to administrators as history.
+// Prefer a stable department record, including withdrawn records. For legacy
+// work, retain the latest submitted assessment (then latest draft) as active.
+// Other responses remain available to administrators as history.
 function evaluationForAssignment<T extends { id: string; teacherId: string; studentId: string; programId: string; status: string; updatedAt: Date }>(
-  row: Pick<Assignment, "teacherId" | "studentId" | "programId">, evaluations: T[],
+  row: Pick<Assignment, "teacherId" | "studentId" | "programId" | "legacyProgramIds">, evaluations: T[],
 ) {
   const exact = evaluations.find(evaluation => assignmentKey(evaluation) === assignmentKey(row));
-  if (exact || row.programId !== universalEvaluationProgramId) return exact;
+  if (exact || (row.programId !== universalEvaluationProgramId && row.programId !== arabicTajweedEvaluationProgramId)) return exact;
   const rank = (status: string) => status === "SUBMITTED" ? 2 : status === "DRAFT" ? 1 : 0;
-  return evaluations.filter(evaluation => evaluation.teacherId === row.teacherId && evaluation.studentId === row.studentId)
+  return evaluations.filter(evaluation => evaluation.teacherId === row.teacherId && evaluation.studentId === row.studentId
+    && (row.programId === universalEvaluationProgramId || row.legacyProgramIds?.includes(evaluation.programId)))
     .sort((a, b) => rank(b.status) - rank(a.status) || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0) || a.id.localeCompare(b.id))[0];
 }
 
@@ -172,7 +187,7 @@ export async function saveTeacherEvaluation(userId: string, input: {
     await tx.$queryRaw`SELECT id FROM TermEvaluationCampaign WHERE id = ${campaign.id} FOR UPDATE`;
     const [currentCampaign, previous] = await Promise.all([
       tx.termEvaluationCampaign.findUniqueOrThrow({ where: { id: campaign.id } }),
-      row.programId === universalEvaluationProgramId
+      (row.programId === universalEvaluationProgramId || row.programId === arabicTajweedEvaluationProgramId)
         ? tx.termEvaluation.findMany({ where: { campaignId: campaign.id, teacherId: row.teacherId, studentId: row.studentId } })
           .then(evaluations => evaluationForAssignment(row, evaluations))
         : tx.termEvaluation.findUnique({ where }),
@@ -222,23 +237,31 @@ export async function adminEvaluationData(campaignId: string) {
   const activeIds = new Set([...activeEvaluations.values()].flatMap(evaluation => evaluation ? [evaluation.id] : []));
   const former = evaluations.filter(row => !activeIds.has(row.id));
   const universalLearners = new Set(roster.filter(row => row.programId === universalEvaluationProgramId).map(row => row.key));
+  const arabicTajweedLearners = new Set(roster.filter(row => row.programId === arabicTajweedEvaluationProgramId).map(row => row.key));
   const [formerStudents, formerTeachers, formerProgrammes] = former.length ? await Promise.all([
     db.studentProfile.findMany({ where: { id: { in: former.map(row => row.studentId) } }, select: { id: true, displayName: true, user: { select: { firstName: true, lastName: true } } } }),
     db.teacherProfile.findMany({ where: { id: { in: former.map(row => row.teacherId) } }, select: { id: true, userId: true, user: { select: { firstName: true, lastName: true } } } }),
-    db.program.findMany({ where: { id: { in: former.map(row => row.programId) } }, select: { id: true, title: true } }),
+    db.program.findMany({ where: { id: { in: former.map(row => row.programId) } }, select: { id: true, title: true, slug: true } }),
   ]) : [[], [], []];
   const rows = [
-    ...roster.map(row => ({ ...row, eligible: true, priorProgrammeResponse: false })),
+    ...roster.map(row => ({ ...row, eligible: true, priorProgrammeResponse: false, historicalProgramme: undefined as string | undefined })),
     ...former.map(row => {
       const student = formerStudents.find(item => item.id === row.studentId);
       const teacher = formerTeachers.find(item => item.id === row.teacherId);
+      const sourceProgramme = formerProgrammes.find(item => item.id === row.programId);
+      const arabicTajweed = row.programId === arabicTajweedEvaluationProgramId || Boolean(sourceProgramme && isArabicTajweedProgramme(sourceProgramme.slug));
       return {
         key: assignmentKey(row), teacherId: row.teacherId, teacherUserId: teacher?.userId ?? "",
         teacherName: teacher ? personName(teacher.user) : "Former teacher",
         studentId: row.studentId, studentName: student ? student.displayName || personName(student.user) : "Former learner",
-        programId: row.programId, programme: row.programId === universalEvaluationProgramId ? universalEvaluationProgramme : formerProgrammes.find(item => item.id === row.programId)?.title ?? "Former programme",
+        // Keep the original key for auditing, but group both courses under one
+        // department in admin tabs, filters and exports.
+        programId: arabicTajweed ? arabicTajweedEvaluationProgramId : row.programId,
+        programme: row.programId === universalEvaluationProgramId ? universalEvaluationProgramme : arabicTajweed ? arabicTajweedEvaluationProgramme : sourceProgramme?.title ?? "Former programme",
+        historicalProgramme: arabicTajweed && row.programId !== arabicTajweedEvaluationProgramId ? sourceProgramme?.title : undefined,
         classes: [] as Array<{ id: string; title: string }>, eligible: false,
-        priorProgrammeResponse: row.programId !== universalEvaluationProgramId && universalLearners.has(assignmentKey({ ...row, programId: universalEvaluationProgramId })),
+        priorProgrammeResponse: (row.programId !== universalEvaluationProgramId && universalLearners.has(assignmentKey({ ...row, programId: universalEvaluationProgramId })))
+          || (arabicTajweed && row.programId !== arabicTajweedEvaluationProgramId && arabicTajweedLearners.has(assignmentKey({ ...row, programId: arabicTajweedEvaluationProgramId }))),
       };
     }),
   ].map(row => {
@@ -250,3 +273,4 @@ export async function adminEvaluationData(campaignId: string) {
 
 export type TeacherEvaluationRow = Awaited<ReturnType<typeof teacherEvaluationData>>["rows"][number];
 export type AdminEvaluationRow = NonNullable<Awaited<ReturnType<typeof adminEvaluationData>>>["rows"][number];
+
