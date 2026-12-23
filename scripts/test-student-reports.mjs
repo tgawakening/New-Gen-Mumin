@@ -8,8 +8,9 @@ function load(path, dependencies = {}) {
   const exports = {};
   const names = [];
   const source = stripTypeScriptTypes(readFileSync(path, 'utf8'), { mode: 'transform' })
+    .replace(/^import "server-only";$/gm, "")
     .replace(/^import\s+\{([^}]+)\}\s+from\s+["']([^"']+)["'];?$/gm, (_, bindings, name) => 'const {' + bindings + '} = require(' + JSON.stringify(name) + ');')
-    .replace(/^export\s+(function|const|class)\s+(\w+)/gm, (_, kind, name) => { names.push(name); return kind + ' ' + name; })
+    .replace(/^export\s+(async function|function|const|class)\s+(\w+)/gm, (_, kind, name) => { names.push(name); return kind + ' ' + name; })
     + '\n' + names.map(name => 'exports.' + name + ' = ' + name + ';').join('\n');
   vm.runInNewContext(source, { exports, require: name => {
     if (!(name in dependencies)) throw Error('Unexpected dependency ' + name);
@@ -128,4 +129,45 @@ test('private single-department draft fits pages, includes long comments and wat
   assert.ok(content.includes('4 distinct submitted assignments'));
   assert.ok(pages.every(page=>page.commands.some(c=>c.type==='text' && c.text.includes('ADMIN DRAFT'))));
   checkGeometry(pages);
+});
+
+test('live draft adapter uses eligible scopes, only submitted responses, actual marked quiz records, and private activity', async () => {
+  const date = new Date('2026-08-01T12:00:00Z');
+  const campaign = { id:'campaign', term:{id:'term',title:'Term',startDate:new Date('2026-05-17T19:00:00Z'),endDate:new Date('2026-12-20T18:59:00Z')} };
+  const programmes = [{id:'seerah',slug:'seerah',title:'Seerah'},{id:'arabic',slug:'arabic',title:'Arabic'}];
+  const roster = { seerah:[{id:'fictional',displayName:'Example Learner',user:{status:'ACTIVE'}},{id:'other',displayName:'Test Student',user:{status:'ACTIVE'}}], arabic:[] };
+  const row = { key:'r1',studentId:'fictional',teacherName:'Mehran Raziq',programme:'Seerah',eligible:true,status:'SUBMITTED',classes:[],evaluation:{id:'sub',answers:{character:'Observed',remarks:'Original public text',facultyFeedback:'CONFIDENTIAL'}} };
+  const db = {
+    termEvaluationCampaign:{ findUnique:async()=>campaign },
+    program:{findMany:async()=>programmes},
+    studentProfile:{findMany:async()=>[],findUnique:async()=>({houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
+    quiz:{findMany:async()=>[{id:'q',title:'Real assessment',programId:'seerah',questions:[{id:'x',points:10}],attempts:[{studentId:'fictional',submittedAt:date,autoScore:8,manualScore:null,answers:[{questionId:'x',earnedPoints:8}]}]}]},
+    quizLiveSession:{findMany:async()=>[]},
+    housePointLedger:{findMany:async()=>[{sourceType:'SUNNAH_DAILY',points:5},{sourceType:'FARDH_PRAYER',points:3}]},
+    fardhPrayerDay:{findMany:async()=>[{fajr:true,dhuhr:true,asr:false,maghrib:false,isha:true}]},
+    missionAttempt:{findMany:async()=>[{submissionDay:'2026-08-01'}]},
+    recognitionAward:{findMany:async()=>[]},parentRecognitionAward:{findMany:async()=>[]},
+    assignmentSubmission:{findMany:async()=>[{assignmentId:'a'},{assignmentId:'a'}]},
+  };
+  const live = load('src/lib/student-reports/live-data.ts', {
+    '@/lib/db':{db}, '@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>({read:{eligible:async id=>roster[id]}})},
+    '@/lib/students/roster-name':{learnerRosterName:student=>student.displayName},
+    '@/lib/term-evaluations/service':{adminEvaluationData:async()=>({rows:[row]})},
+    './readiness':readiness,'./model':model,'./font-metrics':metrics,
+  });
+  const workspace = await live.loadReportWorkspace('campaign');
+  assert.equal(workspace.learners.length,1);
+  assert.equal(workspace.learners[0].coverage.length,1);
+  assert.equal(workspace.learners[0].coverage[0].department,'seerah');
+  assert.equal(workspace.excluded[0],'Test Student');
+  const candidates = await live.loadQuizCandidates(workspace);
+  assert.equal(candidates[0].scores[0].earned,8);
+  const report = await live.buildStudentDraft(workspace,'fictional',['attempt:q']);
+  assert.equal(report.assessments[0].obtainedMarks,8);
+  assert.equal(report.assessments[0].maximumMarks,10);
+  assert.equal(report.homeworkSubmittedCount,1);
+  assert.equal(report.community.netPoints,8);
+  assert.equal(report.community.fardh.markedComplete,3);
+  assert.ok(!JSON.stringify(report).includes('CONFIDENTIAL'));
+  assert.equal(await live.buildStudentDraft(workspace,'other',[]),null);
 });
