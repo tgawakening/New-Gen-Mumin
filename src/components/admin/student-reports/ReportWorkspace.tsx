@@ -46,14 +46,14 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
     </section>
     <section className={panel}>
       <h2 className="text-xl font-bold">Assessment evidence selection</h2>
-      <p className="text-sm text-slate-600">Select authentic assessments for a temporary draft. Exclude practice, staff tests and duplicate runs. Participant counts are compared against current departmental eligibility, not a historical class register. Verify the actual class before selecting. Only fully marked, unambiguous attempts contribute marks; missing or inconsistent evidence is not a zero.</p>
+      <p className="text-sm text-slate-600">Select authentic assessments for a temporary draft. Exclude practice, staff tests and duplicate runs. Participation uses the current teacher roster when the quiz teacher matches a designated assignment, otherwise the current department. These are not historical class registers. Verify the actual class before selecting. Empty live runs are omitted. Only fully marked, unambiguous attempts contribute marks; missing or inconsistent evidence is not a zero.</p>
       <form action={path} method="get" className="space-y-3">
         <input type="hidden" name="tab" value="student-reports" /><input type="hidden" name="campaign" value={workspace.campaign.id} />
         <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b bg-slate-50"><tr><th className="p-2">Use</th><th className="p-2">Assessment / session</th><th className="p-2">Department</th><th className="p-2">Participation</th><th className="p-2">Unambiguous marks</th></tr></thead>
         <tbody>{candidates.map(candidate => <tr key={candidate.key} className="border-b">
           <td className="p-2"><input aria-label={"Select " + candidate.title + " " + candidate.date} type="checkbox" name="quiz" value={candidate.key} defaultChecked={keys.includes(candidate.key)} /></td>
           <td className="p-2"><div className="font-semibold">{candidate.title}</div><div className="text-xs text-slate-600">{candidate.type} · {candidate.date}</div>{/test|demo|practice|trial/i.test(candidate.title) && <div className="text-xs text-amber-800">Check purpose before use</div>}</td>
-          <td className="p-2">{candidate.programme}</td><td className="p-2">{candidate.participants}/{candidate.eligible}</td><td className="p-2">{candidate.scores.length}</td>
+          <td className="p-2">{candidate.programme}{candidate.teacher && <div className="text-xs text-slate-600">{candidate.teacher}</div>}</td><td className="p-2">{candidate.classEligible ? <><div>{candidate.classParticipants}/{candidate.classEligible} teacher roster</div><div className="text-xs text-slate-600">{candidate.participants} total departmental participants</div></> : <>{candidate.participants}/{candidate.eligible} department</>}</td><td className="p-2">{candidate.scores.length}</td>
         </tr>)}</tbody></table></div>
         {!candidates.length && <p className="text-sm">No candidate portal assessments in the term window.</p>}
         <button className="rounded-xl bg-[#214b4b] px-4 py-2 font-semibold text-white">Apply to draft previews ({keys.length} selected)</button>
