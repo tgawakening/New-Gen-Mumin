@@ -112,6 +112,8 @@ export type StudentReportData = {
   draftWarnings?: string[];
   enrolledDepartments?: DepartmentKey[];
   homeworkSubmittedCount?: number;
+  arabicLevelSelectionAllowed?: boolean;
+  arabicLevel?: "beginner" | "advanced";
   student: ReportStudent;
   term: ReportTerm;
   assessments: DepartmentAssessment[];

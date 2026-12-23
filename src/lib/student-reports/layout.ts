@@ -96,6 +96,11 @@ class PageFlow {
     if (header.length > 2) header = ["ACADEMIC TERM"];
     header.forEach((line, i) => p.text(line, RIGHT, 34 + i * 11, headerSize, "bold", palette.teal, "right"));
     p.text(this.data.mode === "demonstration" ? "DEMO • FICTIONAL LEARNER" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), RIGHT, header.length > 1 ? 58 : 47, 7, "bold", palette.muted, "right");
+    if (this.data.draft) {
+      const lines = wrapText(this.data.student.name, 220, 7.5, "bold");
+      // Identify the learner on continuation pages as well as the first page.
+      p.lines(lines.slice(0, 2), 122, 59, 7.5, "bold", palette.teal, 9);
+    }
     p.line(M, 72, W);
     p.text(h.kicker + (continued ? " • CONTINUED" : ""), M, 91, 8, "bold", palette.gold);
     p.text(h.title, M, 124, 25, "display");

@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   if (!campaign || !student) return new Response("Missing report parameters.", { status: 400, headers: noStore });
   try {
     const workspace = await loadReportWorkspace(campaign);
-    const draft = workspace ? await buildStudentDraft(workspace, student, params.getAll("quiz").slice(0,100)) : null;
+    const draft = workspace ? await buildStudentDraft(workspace, student, params.getAll("quiz").slice(0,100),params.get("arabicLevel") ?? undefined) : null;
     if (!draft) return new Response("Draft not available.", { status: 404, headers: noStore });
     return new Response(createStudentReportPdf(draft), { headers: { ...noStore, "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="GenM_Private_Report_Draft.pdf"', "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'" } });
   } catch {
