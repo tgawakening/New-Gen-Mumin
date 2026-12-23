@@ -44,7 +44,7 @@ export async function loadReportWorkspace(campaignId?: string) {
   // Current eligibility is not a frozen historical roster; surface former
   // candidates separately rather than reactivate access or infer historic classes.
   const former = await db.studentProfile.findMany({
-    where: { id: { notIn: Array.from(map.keys()) }, enrollments: { some: {
+    where: { id: { notIn: Array.from(map.keys()) }, OR: [{ user: { status: { not: "ACTIVE" } } }, { enrollments: { some: { programId: { in: relevant.map(program => program.id) }, status: "CANCELLED" } } }], enrollments: { some: {
       programId: { in: relevant.map(program => program.id) },
       status: { in: ["ACTIVE", "CONFIRMED", "COMPLETED", "CANCELLED"] },
       createdAt: { lte: campaign.term.endDate },
@@ -61,21 +61,29 @@ export async function loadReportWorkspace(campaignId?: string) {
 }
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof loadReportWorkspace>>>;
-type QuizCandidate = { key: string; quizId: string; title: string; programme: string; department: ReportDepartment; date: string; type: string; participants: number; eligible: number; scores: ScoreRecord[] };
+type QuizCandidate = { key: string; quizId: string; title: string; programme: string; department: ReportDepartment; date: string; type: string; participants: number; eligible: number; classParticipants?: number; teacher?: string; classEligible?: number; scores: ScoreRecord[] };
 export async function loadQuizCandidates(workspace: Workspace): Promise<QuizCandidate[]> {
   const term = workspace.campaign.term;
   const window = { gte: term.startDate, lte: term.endDate };
   const quizzes = await db.quiz.findMany({
     where: { programId: { in: workspace.relevant.map(program => program.id) }, isPublished: true },
     select: { id: true, title: true, programId: true, questions: { select: { id: true, points: true } },
-      attempts: { where: { submittedAt: window }, select: { studentId: true, submittedAt: true, autoScore: true, manualScore: true,
+      attempts: { where: { submittedAt: window }, select: { studentId: true, teacherUserId: true, submittedAt: true, autoScore: true, manualScore: true,
         answers: { select: { questionId: true, earnedPoints: true } } } } },
   });
   const sessions = await db.quizLiveSession.findMany({
     where: { quizId: { in: quizzes.map(quiz => quiz.id) }, status: "ENDED", endedAt: window },
-    select: { id: true, quizId: true, endedAt: true, responses: { select: { studentId: true, earnedPoints: true, questionId: true, isCorrect: true, answer: true } } },
+    select: { id: true, quizId: true, teacherUserId: true, endedAt: true, responses: { select: { studentId: true, earnedPoints: true, questionId: true, isCorrect: true, answer: true } } },
   });
   const candidates: QuizCandidate[] = [];
+  const teacherScope = (department: ReportDepartment, userId: string | null | undefined, participantIds: string[]) => {
+    if (!userId) return {};
+    const assigned = workspace.learners.filter(learner => learner.coverage.some(c => c.department === department && c.assigned.some(row => row.teacherUserId === userId)));
+    const teacher = assigned.flatMap(learner => learner.coverage.flatMap(c => c.assigned)).find(row => row.teacherUserId === userId)?.teacherName;
+    if (!teacher) return {};
+    const ids = new Set(assigned.map(learner => learner.id));
+    return { teacher, classEligible: ids.size, classParticipants: participantIds.filter(id => ids.has(id)).length };
+  };
   for (const quiz of quizzes) {
     const program = workspace.relevant.find(item => item.id === quiz.programId)!;
     const roster = new Set(workspace.learners.filter(student => student.coverage.some(item => item.department === program.department)).map(student => student.id));
@@ -98,7 +106,8 @@ export async function loadQuizCandidates(workspace: Workspace): Promise<QuizCand
         return score ? [score] : [];
       });
       const dates = attempts.map(attempt => day(attempt.submittedAt!)).sort();
-      candidates.push({ ...base, key: "attempt:" + quiz.id, type: "Portal assessment", date: dates[0] === dates.at(-1) ? dates[0] : dates[0] + " to " + dates.at(-1), participants: new Set(attempts.map(attempt => attempt.studentId)).size, scores });
+      const teachers = [...new Set(attempts.map(attempt => attempt.teacherUserId))];
+      candidates.push({ ...base, ...(teachers.length === 1 ? teacherScope(program.department, teachers[0], [...new Set(attempts.map(attempt => attempt.studentId))]) : {}), key: "attempt:" + quiz.id, type: "Portal assessment", date: dates[0] === dates.at(-1) ? dates[0] : dates[0] + " to " + dates.at(-1), participants: new Set(attempts.map(attempt => attempt.studentId)).size, scores });
     }
     for (const session of sessions.filter(session => session.quizId === quiz.id)) {
       const responses = session.responses.filter(response => roster.has(response.studentId));
@@ -114,7 +123,8 @@ export async function loadQuizCandidates(workspace: Workspace): Promise<QuizCand
         const score = uniqueScore([{ studentId, earned: records.reduce((sum, record) => sum + record.earnedPoints, 0), maximum }]);
         return score ? [score] : [];
       });
-      candidates.push({ ...base, key: "live:" + session.id, type: "Ended live session", date: day(session.endedAt!), participants: participants.length, scores });
+      if (!participants.length) continue;
+      candidates.push({ ...base, ...teacherScope(program.department, session.teacherUserId, participants), key: "live:" + session.id, type: "Ended live session", date: day(session.endedAt!), participants: participants.length, scores });
     }
   }
   return candidates.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
@@ -124,7 +134,7 @@ function unsupportedText(value?: string) {
   return !!value && Array.from(value).some(char => !/\s/u.test(char) && reportFontMetrics.regular.widths[char.codePointAt(0)!] === undefined);
 }
 
-export async function buildStudentDraft(workspace: Workspace, studentId: string, selectedKeys: string[]) {
+export async function buildStudentDraft(workspace: Workspace, studentId: string, selectedKeys: string[], requestedArabicLevel?: string) {
   const learner = workspace.learners.find(student => student.id === studentId);
   if (!learner || !learner.submitted) return null;
   const term = workspace.campaign.term;
@@ -161,7 +171,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
     const scored = records.filter(record => record.scores.some(score => score.studentId === studentId));
     return { department: c.department, label: departmentLabels[c.department], ...(consistent ? {
       obtainedMarks: valid.reduce((sum, score) => sum + score.earned, 0), maximumMarks: valid.reduce((sum, score) => sum + score.maximum, 0),
-      evidence: scored.map(record => record.title + " (" + record.date + ")").join("; ") + (valid.length < records.length ? "; other selected assessments lack a verified record for this learner and are excluded." : ""),
+      evidence: scored.map(record => (unsupportedText(record.title) ? departmentLabels[c.department] + " assessment" : record.title) + " (" + record.date + ")").join("; ") + (valid.length < records.length ? "; other selected assessments lack a verified record for this learner and are excluded." : ""),
     } : { evidence: records.length ? "Selected quiz evidence incomplete or has overlapping runs; verify before inclusion." : "No assessment selected for review." }) };
   });
   const category = (source: string) => /SUNNAH/.test(source) ? "Sunnah tracker" : /FARDH|PRAYER/.test(source) ? "Fardh tracker" : /QUIZ/.test(source) ? "Quiz credits" : /ATTENDANCE|JOIN/.test(source) ? "Class joining credits" : /HOMEWORK|ASSIGNMENT/.test(source) ? "Homework credits" : /BADGE|RECOGNITION|CERTIFICATE/.test(source) ? "Recognition credits" : /QABILA|COMMUNITY/.test(source) ? "Community credits" : "Other recorded credits";
@@ -172,13 +182,24 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const prayerBreakdown = prayerNames.map(prayer => ({ prayer: prayer[0].toUpperCase() + prayer.slice(1), markedComplete: prayers.filter(record => record[prayer]).length, recorded: prayers.length }));
   const arabic = learner.coverage.find(c => c.department === "arabic");
   const classes = [...new Set(arabic?.assigned.flatMap(row => row.classes.map(item => item.title)) ?? [])];
+  const arabicTeachers = [...new Set(arabic?.assigned.map(row => row.teacherName) ?? [])];
+  const badeeGroup = arabicTeachers.length === 1 && arabicTeachers[0].toLowerCase() === "abdul badee";
+  const arabicLevel = badeeGroup && (requestedArabicLevel === "beginner" || requestedArabicLevel === "advanced") ? requestedArabicLevel : undefined;
+  const safeClassNames = classes.filter(title => !unsupportedText(title));
+  const classLabel = arabicLevel ? "Abdul Badee • " + (arabicLevel === "advanced" ? "Advanced Arabic" : "Beginner / Basic Arabic")
+    : safeClassNames.length ? safeClassNames.join(", ")
+      : arabicTeachers.length ? arabicTeachers.join(" / ") + " group" + (badeeGroup ? " (level pending)" : "")
+      : undefined;
+  if (badeeGroup && !arabicLevel) warnings.push("Confirm beginner or advanced Arabic placement for this preview.");
+  if (selected.some(candidate => unsupportedText(candidate.title))) warnings.push("Arabic-script assessment titles are displayed using English department labels in the PDF. The original titles are retained in the assessment list.");
   if (unsupportedText(learner.name)) warnings.push("Learner name needs a PDF font check.");
   warnings.push("Departmental packs and class mapping must be approved before compilation. Quiz selections are temporary for this preview; marks use current quiz definitions and need class/score verification. Qabila credits are grouped by recorded award date.");
   const result: StudentReportData = {
     mode: "student", draft: true,
     draftWarnings: warnings,
-    student: { id: studentId, name: learner.name, assignedArabicClass: classes.join(", ") || undefined },
+    student: { id: studentId, name: learner.name, assignedArabicClass: classLabel },
     enrolledDepartments: learner.coverage.map(c => c.department),
+    arabicLevelSelectionAllowed: badeeGroup, arabicLevel,
     term: { id: term.id, label: term.title, header: term.title, reportingPeriod: dateLabel(term.startDate) + " to " + dateLabel(term.endDate), startDate: day(term.startDate), endDate: day(term.endDate) },
     assessments, evaluations, homeworkSubmittedCount: homework.length ? new Set(homework.map(row => row.assignmentId)).size : undefined,
     community: {
@@ -195,6 +216,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
     },
     roadmaps: learner.coverage.map(c => ({
       department: c.department, label: departmentLabels[c.department],
+      assignedClass: c.department === "arabic" ? classLabel : undefined,
       termOverview: "Awaiting confirmation of approved class-specific departmental learning report.",
       nextTermOverview: "Awaiting confirmation of approved class-specific planner.",
     })),
