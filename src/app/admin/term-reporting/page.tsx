@@ -100,6 +100,7 @@ export default async function AdminTermReporting({ searchParams }: { searchParam
   if (params.tab === "student-reports") return <div className="section-container space-y-5 py-6 text-[#22304a]">
     <div><Link href="/admin" className="text-sm underline">Admin dashboard</Link><h1 className="text-2xl font-bold">Term-End Reporting</h1></div>
     <ReportingTabs reports campaign={params.campaign} />
+    {params.message && <p role="status" className="rounded-xl bg-emerald-50 p-3">{params.message}</p>}
     <ReportWorkspace campaign={params.campaign} selected={(Array.isArray(params.quiz) ? params.quiz : params.quiz ? [params.quiz] : []).slice(0,100)} />
     <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold">Fictional report template reference</summary><StudentReportPreview /></details>
   </div>;
