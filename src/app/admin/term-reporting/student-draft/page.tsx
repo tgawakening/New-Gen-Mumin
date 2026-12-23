@@ -6,7 +6,7 @@ import { buildStudentDraft, loadReportWorkspace } from "@/lib/student-reports/li
 export const dynamic = "force-dynamic";
 export default async function StudentDraft({ searchParams }: { searchParams: Promise<{ campaign?: string; student?: string; quiz?: string | string[] }> }) {
   const session = await getCurrentSession();
-  if (!session || session.user.role !== "ADMIN" || session.user.status !== "ACTIVE") return <AdminLoginModal returnTo="/admin/term-reporting?tab=student-reports" />;
+  if (!session || session.user.role !== "ADMIN" || session.user.status !== "ACTIVE") return <AdminLoginModal returnTo="/admin/term-reporting" />;
   const params = await searchParams;
   const keys = Array.isArray(params.quiz) ? params.quiz : params.quiz ? [params.quiz] : [];
   const workspace = params.campaign && params.student ? await loadReportWorkspace(params.campaign) : null;
