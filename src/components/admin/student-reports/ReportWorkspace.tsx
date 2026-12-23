@@ -1,0 +1,82 @@
+import Link from "next/link";
+import { loadQuizCandidates, loadReportWorkspace } from "@/lib/student-reports/live-data";
+import { departmentLabels } from "@/lib/student-reports/readiness";
+
+const path = "/admin/term-reporting";
+const panel = "space-y-4 rounded-2xl border bg-white p-4 sm:p-6";
+const button = "inline-flex rounded-xl border px-3 py-2 text-sm font-semibold";
+export async function ReportWorkspace({ campaign, selected }: { campaign?: string; selected: string[] }) {
+  const workspace = await loadReportWorkspace(campaign);
+  if (!workspace) return <section className={panel}>No evaluation campaign found. Select or create an academic term in Teacher Evaluations first.</section>;
+  const candidates = await loadQuizCandidates(workspace);
+  const keys = selected.filter(key => candidates.some(candidate => candidate.key === key));
+  const learners = workspace.learners;
+  return <>
+    <section className={panel}>
+      <div><h2 className="text-xl font-bold">Student report preparation</h2><p className="text-sm text-slate-600">{workspace.campaign.term.title} · Current eligible learner records, not a frozen historical roster.</p></div>
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">Private draft previews only. Review the Arabic class assignments, questionnaire gaps, approved assessments and departmental packs before final production. Existing submissions and points are unchanged.</div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          ["Eligible learners", learners.length],
+          ["Review coverage complete", learners.filter(student => student.complete).length],
+          ["Partial or conflicting", learners.filter(student => student.submitted && !student.complete).length],
+          ["No submitted review", learners.filter(student => !student.submitted).length],
+        ].map(([label, value]) => <div key={label} className="rounded-xl border bg-slate-50 p-3"><div className="text-2xl font-bold">{value}</div><div className="text-sm">{label}</div></div>)}
+      </div>
+      {workspace.excluded.length > 0 && <p className="text-sm">Excluded inactive or test-labelled profiles from the current preparation list: {workspace.excluded.length}. No records deleted.</p>}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b bg-slate-50"><tr><th className="p-2">Learner</th><th className="p-2">Required departmental reviews</th><th className="p-2">Preparation status</th><th className="p-2">Draft</th></tr></thead>
+          <tbody>{learners.map(student => {
+            const query = new URLSearchParams({ campaign: workspace.campaign.id, student: student.id });
+            keys.forEach(key => query.append("quiz", key));
+            return <tr key={student.id} className="border-b align-top">
+              <td className="p-2 font-semibold">{student.name}</td>
+              <td className="space-y-2 p-2">{student.coverage.map(c => <div key={c.department}>
+                <div className="font-semibold">{departmentLabels[c.department]}</div>
+                {c.assigned.length ? c.assigned.map(row => <div key={row.key} className="text-xs text-slate-600">{row.teacherName}: {row.status.toLowerCase()}{row.classes.length ? " · " + row.classes.map(item => item.title).join(", ") : ""}</div>) : <div className="text-xs text-amber-800">No designated teacher assignment found</div>}
+                {c.conflict && <div className="text-xs font-semibold text-amber-800">Confirm intended teacher / class</div>}
+              </div>)}</td>
+              <td className="p-2">{student.complete ? <span className="font-semibold text-emerald-800">Reviews complete</span> : <span className="font-semibold text-amber-800">{student.submitted}/{student.coverage.length} departments submitted</span>}</td>
+              <td className="p-2">{student.submitted ? <Link prefetch={false} className={button} href={path + "/student-draft?" + query.toString()}>Preview</Link> : <span className="text-xs text-slate-500">Awaiting teacher review</span>}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+    </section>
+    <section className={panel}>
+      <h2 className="text-xl font-bold">Assessment evidence selection</h2>
+      <p className="text-sm text-slate-600">Select authentic assessments for a temporary draft. Exclude practice, staff tests and duplicate runs. Participant counts are compared against current departmental eligibility, not a historical class register. Verify the actual class before selecting. Only fully marked, unambiguous attempts contribute marks; missing or inconsistent evidence is not a zero.</p>
+      <form action={path} method="get" className="space-y-3">
+        <input type="hidden" name="tab" value="student-reports" /><input type="hidden" name="campaign" value={workspace.campaign.id} />
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b bg-slate-50"><tr><th className="p-2">Use</th><th className="p-2">Assessment / session</th><th className="p-2">Department</th><th className="p-2">Participation</th><th className="p-2">Unambiguous marks</th></tr></thead>
+        <tbody>{candidates.map(candidate => <tr key={candidate.key} className="border-b">
+          <td className="p-2"><input aria-label={"Select " + candidate.title + " " + candidate.date} type="checkbox" name="quiz" value={candidate.key} defaultChecked={keys.includes(candidate.key)} /></td>
+          <td className="p-2"><div className="font-semibold">{candidate.title}</div><div className="text-xs text-slate-600">{candidate.type} · {candidate.date}</div>{/test|demo|practice|trial/i.test(candidate.title) && <div className="text-xs text-amber-800">Check purpose before use</div>}</td>
+          <td className="p-2">{candidate.programme}</td><td className="p-2">{candidate.participants}/{candidate.eligible}</td><td className="p-2">{candidate.scores.length}</td>
+        </tr>)}</tbody></table></div>
+        {!candidates.length && <p className="text-sm">No candidate portal assessments in the term window.</p>}
+        <button className="rounded-xl bg-[#214b4b] px-4 py-2 font-semibold text-white">Apply to draft previews ({keys.length} selected)</button>
+      </form>
+    </section>
+    <section className={panel}>
+      <h2 className="text-xl font-bold">Departmental pack checklist</h2>
+      <p className="text-sm text-slate-600">These are the required document scopes. Attachments are not yet imported, and no shared student assessment sheets should be attached to individual family reports.</p>
+      <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b bg-slate-50"><tr><th className="p-2">Department / teacher</th><th className="p-2">Pack matching rule</th></tr></thead><tbody>
+        {[
+          ["Arabic · Abdul Badee", "Beginner/basic Arabic pack for the confirmed beginner roster; advanced pack only for a confirmed advanced learner."],
+          ["Arabic · Abubakar Sadique", "Approved class learning report and next-term planner."],
+          ["Arabic · Afira Tahir", "Approved class learning report and next-term planner. Separate individual marks from shared class assessment documents."],
+          ["Seerah · Mehran Raziq", "Seerah report and planner for enrolled learners."],
+          ["Leadership · Javeria Khuram", "Leadership & Life Skills report and planner for enrolled learners."],
+          ["Community Building", "Approved January–June planner and individual portal activity summary."],
+        ].map(([label, rule]) => <tr key={label} className="border-b"><td className="p-2 font-semibold">{label}</td><td className="p-2">{rule}</td></tr>)}
+      </tbody></table></div>
+    </section>
+    <section className={panel}>
+      <h2 className="text-xl font-bold">Former learner review candidates</h2>
+      <p className="text-sm text-slate-600">Potential historical participants outside current eligibility. Verify identity, term participation and original teaching assignment. Do not reactivate enrolment solely to collect a questionnaire. A campaign-only assignment or secure faculty questionnaire is required for these records.</p>
+      {workspace.former.length ? <ul className="divide-y">{workspace.former.map(student => <li key={student.id} className="py-2"><span className="font-semibold">{student.name}</span><div className="text-sm text-slate-600">{student.programmes.join(" · ")}</div></li>)}</ul> : <p>No former learner candidates located from the retained enrolment records.</p>}
+    </section>
+  </>;
+}
