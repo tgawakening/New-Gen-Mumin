@@ -95,7 +95,7 @@ class PageFlow {
     while (header.length > 2 && headerSize > 6) { headerSize -= 0.5; header = wrapText(this.data.term.header, 200, headerSize, "bold"); }
     if (header.length > 2) header = ["ACADEMIC TERM"];
     header.forEach((line, i) => p.text(line, RIGHT, 34 + i * 11, headerSize, "bold", palette.teal, "right"));
-    p.text(this.data.mode === "demonstration" ? "DEMO • FICTIONAL LEARNER" : "PRIVATE STUDENT RECORD", RIGHT, header.length > 1 ? 58 : 47, 7, "bold", palette.muted, "right");
+    p.text(this.data.mode === "demonstration" ? "DEMO • FICTIONAL LEARNER" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), RIGHT, header.length > 1 ? 58 : 47, 7, "bold", palette.muted, "right");
     p.line(M, 72, W);
     p.text(h.kicker + (continued ? " • CONTINUED" : ""), M, 91, 8, "bold", palette.gold);
     p.text(h.title, M, 124, 25, "display");
@@ -137,7 +137,7 @@ class PageFlow {
     this.pages.forEach((page, index) => {
       const p = new Paint();
       p.line(M, 799, W);
-      p.text(this.data.mode === "demonstration" ? "PRIVATE STUDENT RECORD  •  DESIGN DEMONSTRATION" : "PRIVATE STUDENT RECORD", M, 814, 7, "regular", palette.muted);
+      p.text(this.data.mode === "demonstration" ? "PRIVATE STUDENT RECORD  •  DESIGN DEMONSTRATION" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), M, 814, 7, "regular", palette.muted);
       p.text(`${index + 1} / ${count}`, RIGHT, 815, 8, "bold", palette.ink, "right");
       page.commands.push(...p.commands);
     });
@@ -220,7 +220,7 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
   flow.start("academic");
   const fields = [
     ["STUDENT", present(data.student.name)],
-    ["ARABIC CLASS", present(data.student.assignedArabicClass)],
+    [data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? "PROGRAMMES" : "ARABIC CLASS", data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? data.roadmaps.map(section => section.label).join(", ") : present(data.student.assignedArabicClass)],
     ["REPORTING PERIOD", present(data.term.reportingPeriod)],
   ];
   // Extra-long names/periods flow into additional blocks rather than clipping.
@@ -238,6 +238,10 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     flow.add(p.block(height), off ? 7 : 0);
   }
 
+  if (data.draftWarnings?.length) {
+    flow.heading("Preparation checks", "Private admin draft", 8);
+    for (const warning of data.draftWarnings) paragraph(flow, warning, 8.5, palette.teal, 2);
+  }
   flow.heading("Academic assessment", "Marks and assessment basis", 13);
   const assessments: DepartmentAssessment[] = data.assessments.length ? data.assessments : [{ department: "unrecorded", label: "Not recorded" }];
   table(flow, ["Department", "Assessment result", "Evidence"], [151, 141, W - 292], assessments.map((item, i) => ({
@@ -263,11 +267,26 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
   }
 
   flow.heading("Teacher remarks & next steps", data.mode === "demonstration" ? "Illustrative remarks" : "Submitted teacher remarks", 12);
-  for (const item of evaluations) labelledText(flow, item.departmentLabel + (item.teacherName ? "\n" + item.teacherName : ""), present(item.remarks), { x: M + 2, labelWidth: 107 });
+  for (const item of evaluations) {
+    const title = item.departmentLabel + (item.teacherName ? " • " + item.teacherName : "");
+    if (data.draft) {
+      const lines = wrapText(present(item.remarks), W - 20, 8.7);
+      for (let offset = 0; offset < lines.length; offset += 25) {
+        const body = lines.slice(offset, offset + 25), p = new Paint();
+        const titles = wrapText(title + (offset ? " • Continued" : ""), W - 20, 9, "bold");
+        const top = 14 + titles.length * 12;
+        const height = top + body.length * 12 + 6;
+        p.rect(M, 0, W, height, palette.offWhite, palette.border, 5);
+        p.lines(titles, M + 10, 13, 9, "bold", palette.teal, 12);
+        p.lines(body, M + 10, top, 8.7, "regular", palette.ink, 12);
+        flow.add(p.block(height), offset ? 4 : 6);
+      }
+    } else labelledText(flow, item.departmentLabel + (item.teacherName ? "\n" + item.teacherName : ""), present(item.remarks), { x: M + 2, labelWidth: 107 });
+  }
   const homework = recordedRatio(data.homework?.submitted, data.homework?.assigned);
   const p = new Paint(); p.line(M, 0, W);
   flow.add(p.block(6), 0);
-  paragraph(flow, homework ? `Portal homework submissions: ${number(homework.numerator)} / ${number(homework.denominator)} recorded assignments${homework.percentage !== undefined ? ` (${percent(homework.percentage)})` : ""}.` : "Portal homework submissions: Not recorded.", 8.4, palette.teal, 0, "bold");
+  paragraph(flow, homework ? `Portal homework submissions: ${number(homework.numerator)} / ${number(homework.denominator)} recorded assignments${homework.percentage !== undefined ? ` (${percent(homework.percentage)})` : ""}.` : data.homeworkSubmittedCount !== undefined ? `Portal homework: ${number(data.homeworkSubmittedCount)} distinct submitted assignments recorded. Assigned total unavailable.` : "Portal homework submissions: Not recorded.", 8.4, palette.teal, 0, "bold");
   paragraph(flow, "Progress is based on academic evidence and observed behaviour, not a combined rank.", 8, palette.muted, 2);
 }
 
@@ -376,7 +395,7 @@ function communityPage(flow: PageFlow, data: StudentReportData) {
     p.rect(M, 0, W, height, palette.paleTeal, palette.border, 7);
     p.text("QABILA", M+12, 19, 8, "bold", palette.muted);
     p.lines(n, M+12, 37, 13, "bold", palette.teal, 17);
-    p.text(data.mode === "demonstration" ? "ROLE DURING TERM (DEMO)" : "ROLE DURING TERM", RIGHT-12, 19, 8, "bold", palette.muted, "right");
+    p.text(data.mode === "demonstration" ? "ROLE DURING TERM (DEMO)" : (data.draft ? "CURRENT RECORDED ROLE" : "ROLE DURING TERM"), RIGHT-12, 19, 8, "bold", palette.muted, "right");
     r.forEach((line, i) => p.text(line, RIGHT-12, 36+i*15, 11, "bold", palette.ink, "right"));
     flow.add(p.block(height), off ? 7 : 0);
   }

@@ -1,7 +1,7 @@
 /**
  * Parent-facing report contract. No database imports and deliberately no
  * confidential faculty feedback, attendance estimates, or worship grades.
- * The demonstration renderer is the only consumer enabled for this release.
+ * Private working previews use the same parent-facing field allowlist.
  */
 export type DepartmentKey = "arabic" | "seerah" | "life-skills" | "community" | (string & {});
 export type HomeworkBasis = "RECORDED_GRADES" | "TEACHER_RUBRIC";
@@ -108,6 +108,10 @@ export type DepartmentRoadmap = {
 
 export type StudentReportData = {
   mode: "demonstration" | "student";
+  draft?: boolean;
+  draftWarnings?: string[];
+  enrolledDepartments?: DepartmentKey[];
+  homeworkSubmittedCount?: number;
   student: ReportStudent;
   term: ReportTerm;
   assessments: DepartmentAssessment[];
