@@ -90,3 +90,42 @@ test('recorded ratios require valid evidence and a positive denominator for a pe
   assert.equal(model.recordedRatio(undefined, 3), undefined);
   assert.equal(model.recordedRatio(8, 10).percentage, 80);
 });
+
+const readiness = load('src/lib/student-reports/readiness.ts');
+test('one unified Arabic programme, designated teacher scope, missing and conflicting reviews', () => {
+  assert.equal(readiness.reportDepartment('arabic'), 'arabic');
+  assert.equal(readiness.reportDepartment('tajweed'), 'arabic');
+  assert.equal(readiness.reportDepartment('', "The Prophet's Seerah"), 'seerah');
+  const row = { key: '1', programme: 'Arabic & Tajweed', teacherName: 'Abdul Badee', eligible: true, status: 'SUBMITTED' };
+  assert.equal(readiness.departmentCoverage('arabic',[row]).complete, true);
+  assert.equal(readiness.departmentCoverage('arabic',[{...row,status:'DRAFT'}]).complete, false);
+  assert.equal(readiness.departmentCoverage('arabic',[row,{...row,key:'2',teacherName:'Afira Tahir',status:'PENDING'}]).conflict, true);
+  assert.equal(readiness.departmentCoverage('arabic',[{...row,eligible:false}]).submitted.length,0);
+  assert.equal(readiness.departmentCoverage('seerah',[{...row,programme:'Seerah',teacherName:'Other teacher'}]).submitted.length,0);
+});
+test('graded evidence excludes ambiguous and invalid attempts', () => {
+  const score = { studentId: 'fictional', earned: 18, maximum: 20 };
+  assert.equal(readiness.uniqueScore([score]).earned,18);
+  assert.equal(readiness.uniqueScore([score,score]),undefined);
+  assert.equal(readiness.uniqueScore([{...score,earned:21}]),undefined);
+  assert.equal(readiness.uniqueScore([{...score,maximum:0}]),undefined);
+});
+test('private single-department draft fits pages, includes long comments and watermark', () => {
+  const data = structuredClone(demo);
+  data.mode = 'student'; data.draft = true;
+  data.draftWarnings = ['Class confirmation pending.'];
+  data.enrolledDepartments = ['seerah'];
+  data.assessments = data.assessments.filter(a=>a.department==='seerah');
+  data.evaluations = data.evaluations.filter(a=>a.department==='seerah');
+  data.evaluations[0].remarks = 'Detailed feedback. '.repeat(120) + 'END_OF_FEEDBACK';
+  data.roadmaps = data.roadmaps.filter(a=>a.department==='seerah');
+  delete data.homework;
+  data.homeworkSubmittedCount = 4;
+  const pages=layoutStudentReport(data), content=body(pages);
+  assert.ok(content.includes('PROGRAMMES'));
+  assert.ok(!content.includes('ARABIC CLASS'));
+  assert.ok(content.includes('END_OF_FEEDBACK'));
+  assert.ok(content.includes('4 distinct submitted assignments'));
+  assert.ok(pages.every(page=>page.commands.some(c=>c.type==='text' && c.text.includes('ADMIN DRAFT'))));
+  checkGeometry(pages);
+});
