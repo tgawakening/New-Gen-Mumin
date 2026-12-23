@@ -136,12 +136,12 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   const campaign = { id:'campaign', term:{id:'term',title:'Term',startDate:new Date('2026-05-17T19:00:00Z'),endDate:new Date('2026-12-20T18:59:00Z')} };
   const programmes = [{id:'seerah',slug:'seerah',title:'Seerah'},{id:'arabic',slug:'arabic',title:'Arabic'}];
   const roster = { seerah:[{id:'fictional',displayName:'Example Learner',user:{status:'ACTIVE'}},{id:'other',displayName:'Test Student',user:{status:'ACTIVE'}}], arabic:[] };
-  const row = { key:'r1',studentId:'fictional',teacherName:'Mehran Raziq',programme:'Seerah',eligible:true,status:'SUBMITTED',classes:[],evaluation:{id:'sub',answers:{character:'Observed',remarks:'Original public text',facultyFeedback:'CONFIDENTIAL'}} };
+  const row = { key:'r1',studentId:'fictional',teacherName:'Mehran Raziq',teacherUserId:'teacher',programme:'Seerah',eligible:true,status:'SUBMITTED',classes:[],evaluation:{id:'sub',answers:{character:'Observed',remarks:'Original public text',facultyFeedback:'CONFIDENTIAL'}} };
   const db = {
     termEvaluationCampaign:{ findUnique:async()=>campaign },
     program:{findMany:async()=>programmes},
     studentProfile:{findMany:async()=>[],findUnique:async()=>({houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
-    quiz:{findMany:async()=>[{id:'q',title:'Real assessment',programId:'seerah',questions:[{id:'x',points:10}],attempts:[{studentId:'fictional',submittedAt:date,autoScore:8,manualScore:null,answers:[{questionId:'x',earnedPoints:8}]}]}]},
+    quiz:{findMany:async()=>[{id:'q',title:'Real assessment',programId:'seerah',questions:[{id:'x',points:10}],attempts:[{studentId:'fictional',teacherUserId:'teacher',submittedAt:date,autoScore:8,manualScore:null,answers:[{questionId:'x',earnedPoints:8}]}]}]},
     quizLiveSession:{findMany:async()=>[]},
     housePointLedger:{findMany:async()=>[{sourceType:'SUNNAH_DAILY',points:5},{sourceType:'FARDH_PRAYER',points:3}]},
     fardhPrayerDay:{findMany:async()=>[{fajr:true,dhuhr:true,asr:false,maghrib:false,isha:true}]},
@@ -162,6 +162,8 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(workspace.excluded[0],'Test Student');
   const candidates = await live.loadQuizCandidates(workspace);
   assert.equal(candidates[0].scores[0].earned,8);
+  assert.equal(candidates[0].classEligible,1);
+  assert.equal(candidates[0].classParticipants,1);
   const report = await live.buildStudentDraft(workspace,'fictional',['attempt:q']);
   assert.equal(report.assessments[0].obtainedMarks,8);
   assert.equal(report.assessments[0].maximumMarks,10);
