@@ -84,7 +84,7 @@ export type CommunityReport = {
 
 /** Future compiler must retrieve approved originals from private storage,
  * validate class/term scope, and append full original pages in this order.
- * This release never fetches or imports attachments. */
+ * Only approved class-level attachments are compiled into private drafts. */
 export type DepartmentAttachment = {
   id: string;
   programmeId: string;
@@ -114,6 +114,7 @@ export type StudentReportData = {
   homeworkSubmittedCount?: number;
   arabicLevelSelectionAllowed?: boolean;
   arabicLevel?: "beginner" | "advanced";
+  arabicPack?: "shared" | "badee";
   student: ReportStudent;
   term: ReportTerm;
   assessments: DepartmentAssessment[];
