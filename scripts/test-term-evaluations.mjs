@@ -44,11 +44,12 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
     ],
   };
   let stored;
+  let onLock = () => {};
   const records = initialEvaluations.map(item => ({ campaignId: 'campaign', teacherId: 'teacher', version: 1, reopened: false, working: null, ...item }));
   const matches = (row, where) => Object.entries(where ?? {}).every(([key, value]) => row[key] === value);
   const revisions = [];
   const db = {
-    termEvaluationHistoricalAssignment: { findMany: async ({where}) => historical.filter(row => row.campaignId === where.campaignId && where.teacherId.in.includes(row.teacherId)) },
+    termEvaluationHistoricalAssignment: { findMany: async ({where}) => historical.filter(row => row.campaignId === where.campaignId && where.teacherId.in.includes(row.teacherId)),findUnique:async({where})=>historical.find(row=>matches(row,where.campaignId_studentId_department)) },
     teacherProfile: { findMany: async ({ where }) => {
       if (where.id?.in) return where.id.in.includes(teacher.id) ? [teacher] : [];
       assert.equal(where.user.role, 'TEACHER'); assert.equal(where.user.status, 'ACTIVE');
@@ -76,7 +77,7 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
       },
     },
     termEvaluationRevision: { create: async ({ data }) => { revisions.push(data); } },
-    $queryRaw: async () => [],
+    $queryRaw: async () => { onLock(); return []; },
     $transaction: async fn => fn(db),
   };
   const dbNull = Symbol('database null');
@@ -95,7 +96,7 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
     './questionnaire': questions,
     '@/lib/students/roster-name': rosterNames,
   });
-  return { service, term, campaign, revisions, records, stored: () => stored, reopen: () => { stored.reopened = true; } };
+  return { service, term, campaign, revisions, records, stored: () => stored, reopen: () => { stored.reopened = true; }, beforeLock: fn => { onLock=fn; } };
 }
 
 test('roster names remove legacy parent labels without changing meaningful names', () => {
@@ -434,7 +435,7 @@ test('submit and next advances to an editable pending student and falls back to 
 
 test('historical grants only expose the chosen teacher and campaign; general roster unchanged', async () => {
   const { service, term } = fixture(false, false, [], "default", {}, [
-    { campaignId: "campaign", teacherId: "teacher", studentId: "Former Learner", programId: "arabic" },
+    { campaignId: "campaign", teacherId: "teacher", studentId: "Former Learner", programId: "arabic", department:"arabic" },
     { campaignId: "other-campaign", teacherId: "teacher", studentId: "Not this term", programId: "arabic" },
     { campaignId: "campaign", teacherId: "other", studentId: "Another teacher", programId: "arabic" },
     { campaignId: "campaign", teacherId: "teacher", studentId: "Revoked scope", programId: "outside" },
@@ -448,4 +449,15 @@ test('historical grants only expose the chosen teacher and campaign; general ros
   await assert.rejects(service.saveTeacherEvaluation("other", {campaignId:"campaign",key:row.key,version:0,action:"submit",answers:full}), /access/);
   await service.saveTeacherEvaluation("user", {campaignId:"campaign",key:row.key,version:0,action:"submit",answers:full});
   assert.equal((await service.teacherEvaluationData("user","campaign")).rows.find(row => row.studentId === "Former Learner").status,"SUBMITTED");
+});
+
+test('historical teacher loses edit access when reassigned while saving', async () => {
+  const grant = {campaignId:'campaign',teacherId:'teacher',studentId:'Former Learner',programId:'seerah',department:'seerah'};
+  const f = fixture(false,false,[],"default",{},[grant]);
+  const row = (await f.service.teacherEvaluationData('user','campaign')).rows.find(row=>row.studentId==='Former Learner');
+  assert.equal(row.historicalDepartment,'seerah');
+  f.beforeLock(()=>{grant.teacherId='replacement'});
+  await assert.rejects(f.service.saveTeacherEvaluation('user',{campaignId:'campaign',key:row.key,version:0,action:'submit',answers:full}),/reassigned/);
+  assert.equal(f.records.length,0);
+  assert.ok(!(await f.service.teacherEvaluationData('user','campaign')).rows.some(row=>row.studentId==='Former Learner'));
 });
