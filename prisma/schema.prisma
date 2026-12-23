@@ -327,6 +327,60 @@ model TermEvaluationCampaign {
   updatedAt DateTime                     @updatedAt
   term      AcademicTerm                 @relation(fields: [termId], references: [id], onDelete: Restrict)
   evaluations TermEvaluation[]
+  reportPreparations TermReportPreparation[]
+  historicalAssignments TermEvaluationHistoricalAssignment[]
+  reportSettings TermReportSettings?
+  reportDocuments TermReportDocument[]
+}
+
+model TermReportPreparation {
+  campaignId String
+  studentId String
+  scope Json
+  arabicTeacherId String?
+  arabicLevel String?
+  excluded Boolean @default(false)
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, studentId])
+}
+
+model TermReportDocument {
+  campaignId String
+  packKey String
+  fileName String
+  contents Bytes @db.LongBlob
+  sha256 String
+  pageCount Int
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, packKey])
+}
+
+model TermReportSettings {
+  campaignId String @id
+  quizKeys Json
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+}
+
+model TermEvaluationHistoricalAssignment {
+  campaignId String
+  studentId String
+  department String
+  teacherId String
+  programId String
+  createdByUserId String
+  createdAt DateTime @default(now())
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, studentId, department])
+  @@index([campaignId, teacherId])
 }
 
 model TermEvaluation {
@@ -1971,3 +2025,4 @@ model RecordingTranscript {
  updatedAt DateTime @updatedAt
  recording LiveClassRecording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
 }
+
