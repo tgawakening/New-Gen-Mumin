@@ -2,16 +2,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import ts from 'typescript';
+import { stripTypeScriptTypes } from 'node:module';
 import * as questions from '../src/lib/term-evaluations/questionnaire.ts';
 import * as rosterNames from '../src/lib/students/roster-name.ts';
 import { safeJoinReturn } from '../src/lib/auth/join-return.ts';
 
 function load(file, dependencies = {}) {
   const exports = {};
-  const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
+  const names = [];
+  const source = stripTypeScriptTypes(fs.readFileSync(file, 'utf8'), {mode:'transform'})
+    .replace(/^import\s+["']([^"']+)["'];?$/gm, (_,path) => 'require(' + JSON.stringify(path) + ');')
+    .replace(/^import\s+\{([^}]+)\}\s+from\s+["']([^"']+)["'];?$/gm, (_,bindings,path) => 'const {' + bindings + '} = require(' + JSON.stringify(path) + ');')
+    .replace(/^export\s+((?:async\s+)?function|const|let|class)\s+(\w+)/gm, (_,kind,name) => {names.push(name);return kind + ' ' + name;})
+    + '\n' + names.map(name => 'exports.' + name + ' = ' + name + ';').join('\n');
   vm.runInNewContext(source, { exports, Date, require: name => {
     if (!(name in dependencies)) throw Error('Unexpected dependency ' + name);
     return dependencies[name];
@@ -26,7 +29,7 @@ const programT = { id: 'tajweed', title: 'Tajweed', slug: 'tajweed' };
 const programB = { id: 'seerah', title: 'Seerah', slug: 'seerah' };
 const outside = { id: 'outside', title: 'Outside', slug: 'outside' };
 
-function fixture(single = false, universal = false, initialEvaluations = [], arabicMode = "default", displayNames = {}) {
+function fixture(single = false, universal = false, initialEvaluations = [], arabicMode = "default", displayNames = {}, historical = []) {
   const term = { id: 'term', startDate: new Date('2026-09-01'), endDate: new Date('2026-12-20') };
   const campaign = { id: 'campaign', status: 'OPEN', deadline: new Date('2099-12-20'), term };
   const teacher = {
@@ -45,6 +48,7 @@ function fixture(single = false, universal = false, initialEvaluations = [], ara
   const matches = (row, where) => Object.entries(where ?? {}).every(([key, value]) => row[key] === value);
   const revisions = [];
   const db = {
+    termEvaluationHistoricalAssignment: { findMany: async ({where}) => historical.filter(row => row.campaignId === where.campaignId && where.teacherId.in.includes(row.teacherId)) },
     teacherProfile: { findMany: async ({ where }) => {
       if (where.id?.in) return where.id.in.includes(teacher.id) ? [teacher] : [];
       assert.equal(where.user.role, 'TEACHER'); assert.equal(where.user.status, 'ACTIVE');
@@ -426,4 +430,22 @@ test('submit and next advances to an editable pending student and falls back to 
   assert.equal(questions.nextOutstandingEvaluation(rows, rows, 'current').key, 'next');
   assert.equal(questions.nextOutstandingEvaluation(rows, rows.slice(1, 3), 'current').key, 'before');
   assert.equal(questions.nextOutstandingEvaluation(rows.slice(-1), [], 'current').key, 'draft');
+});
+
+test('historical grants only expose the chosen teacher and campaign; general roster unchanged', async () => {
+  const { service, term } = fixture(false, false, [], "default", {}, [
+    { campaignId: "campaign", teacherId: "teacher", studentId: "Former Learner", programId: "arabic" },
+    { campaignId: "other-campaign", teacherId: "teacher", studentId: "Not this term", programId: "arabic" },
+    { campaignId: "campaign", teacherId: "other", studentId: "Another teacher", programId: "arabic" },
+    { campaignId: "campaign", teacherId: "teacher", studentId: "Revoked scope", programId: "outside" },
+  ]);
+  const roster = await service.evaluationRoster(term, "user");
+  assert.ok(!roster.some(row => row.studentId === "Former Learner"));
+  const teacher = await service.teacherEvaluationData("user", "campaign");
+  const row = teacher.rows.find(row => row.studentId === "Former Learner");
+  assert.equal(row.status, "PENDING");
+  assert.ok(!teacher.rows.some(row => ["Not this term", "Another teacher", "Revoked scope"].includes(row.studentId)));
+  await assert.rejects(service.saveTeacherEvaluation("other", {campaignId:"campaign",key:row.key,version:0,action:"submit",answers:full}), /access/);
+  await service.saveTeacherEvaluation("user", {campaignId:"campaign",key:row.key,version:0,action:"submit",answers:full});
+  assert.equal((await service.teacherEvaluationData("user","campaign")).rows.find(row => row.studentId === "Former Learner").status,"SUBMITTED");
 });

@@ -138,6 +138,8 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   const roster = { seerah:[{id:'fictional',displayName:'Example Learner',user:{status:'ACTIVE'}},{id:'other',displayName:'Test Student',user:{status:'ACTIVE'}}], arabic:[] };
   const row = { key:'r1',studentId:'fictional',teacherName:'Mehran Raziq',teacherUserId:'teacher',programme:'Seerah',eligible:true,status:'SUBMITTED',classes:[],evaluation:{id:'sub',answers:{character:'Observed',remarks:'Original public text',facultyFeedback:'CONFIDENTIAL'}} };
   const db = {
+    termReportPreparation:{findMany:async()=>[]},termReportSettings:{findUnique:async()=>({quizKeys:["attempt:q"]})},
+    termEvaluationHistoricalAssignment:{findMany:async()=>[]},termReportDocument:{findMany:async()=>[]},teacherProfile:{findMany:async()=>[]},
     termEvaluationCampaign:{ findUnique:async()=>campaign },
     program:{findMany:async()=>programmes},
     studentProfile:{findMany:async()=>[],findUnique:async()=>({houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
@@ -153,7 +155,7 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
     '@/lib/db':{db}, '@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>({read:{eligible:async id=>roster[id]}})},
     '@/lib/students/roster-name':{learnerRosterName:student=>student.displayName},
     '@/lib/term-evaluations/service':{adminEvaluationData:async()=>({rows:[row]})},
-    './readiness':readiness,'./model':model,'./font-metrics':metrics,
+    './readiness':readiness,'./model':model,'./font-metrics':metrics, './packs':load('src/lib/student-reports/packs.ts', {}),
   });
   const workspace = await live.loadReportWorkspace('campaign');
   assert.equal(workspace.learners.length,1);
@@ -164,7 +166,7 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(candidates[0].scores[0].earned,8);
   assert.equal(candidates[0].classEligible,1);
   assert.equal(candidates[0].classParticipants,1);
-  const report = await live.buildStudentDraft(workspace,'fictional',['attempt:q']);
+  const report = await live.buildStudentDraft(workspace,'fictional',[]);
   assert.equal(report.assessments[0].obtainedMarks,8);
   assert.equal(report.assessments[0].maximumMarks,10);
   assert.equal(report.homeworkSubmittedCount,1);
@@ -172,4 +174,26 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(report.community.fardh.markedComplete,3);
   assert.ok(!JSON.stringify(report).includes('CONFIDENTIAL'));
   assert.equal(await live.buildStudentDraft(workspace,'other',[]),null);
+});
+
+
+test('report packs match programme and confirmed Arabic class, not unrelated departments', () => {
+  const { requiredReportPacks } = load('src/lib/student-reports/packs.ts');
+  assert.deepEqual(Array.from(requiredReportPacks({enrolledDepartments:['arabic','seerah'],arabicLevelSelectionAllowed:true,arabicLevel:'advanced'})),['arabic-advanced','seerah-report','seerah-planner']);
+  assert.deepEqual(Array.from(requiredReportPacks({enrolledDepartments:['arabic'],arabicPack:'shared'})),['arabic-shared-report','arabic-shared-planner']);
+  assert.deepEqual(Array.from(requiredReportPacks({enrolledDepartments:['life-skills']})),['life-skills']);
+  assert.equal(requiredReportPacks({enrolledDepartments:['arabic'],arabicLevelSelectionAllowed:true}).length,0);
+});
+
+test('departmental appendix preserves every source page in A4 draft PDF', async () => {
+  const pdfLib = await import('pdf-lib');
+  const { PDFDocument } = pdfLib;
+  const { appendReportPacks } = await import('../src/lib/student-reports/append-packs.ts');
+  const base = await PDFDocument.create(); base.addPage([595.28,841.89]);
+  const source = await PDFDocument.create();
+  source.addPage([595.28,841.89]).drawText('Full source page 1');
+  source.addPage([500,600]).drawText('Full source page 2');
+  const result = await PDFDocument.load(await appendReportPacks(await base.save(),[{contents:await source.save(),label:'example'}]));
+  assert.equal(result.getPageCount(),3);
+  assert.ok(result.getPages().every(page=>Math.abs(page.getWidth()-595.28)<.01 && Math.abs(page.getHeight()-841.89)<.01));
 });
