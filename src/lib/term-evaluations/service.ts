@@ -7,7 +7,7 @@ import { learnerRosterName } from "@/lib/students/roster-name";
 import { arabicTajweedEvaluationProgramId, arabicTajweedEvaluationProgramme, evaluationAnswers, isArabicTajweedProgramme, universalEvaluationProgramId, universalEvaluationProgramme, validateEvaluation } from "./questionnaire";
 
 type TermWindow = { id: string; startDate: Date; endDate: Date };
-type Assignment = { teacherId: string; teacherUserId: string; teacherName: string; studentId: string; programId: string; programme: string; legacyProgramIds?: string[]; classes: Array<{ id: string; title: string }> };
+type Assignment = { teacherId: string; teacherUserId: string; teacherName: string; studentId: string; programId: string; programme: string; legacyProgramIds?: string[]; historicalDepartment?: string; historicalProgramId?: string; classes: Array<{ id: string; title: string }> };
 
 function isUniversalEvaluationTeacher(user: { firstName: string; lastName: string | null; email: string }) {
   return user.email?.trim().toLowerCase() === "mehranraziq@gmail.com"
@@ -128,7 +128,7 @@ export async function evaluationRoster(term: TermWindow, userId?: string, campai
           studentId: item.studentId, teacherId: teacher.id, teacherUserId: teacher.userId,
           teacherName: personName(teacher.user), programId: universal ? universalEvaluationProgramId : arabic ? arabicTajweedEvaluationProgramId : program.id,
           programme: universal ? universalEvaluationProgramme : arabic ? arabicTajweedEvaluationProgramme : program.title,
-          legacyProgramIds: arabic ? arabicTajweedIds : undefined, classes: [],
+          legacyProgramIds: arabic ? arabicTajweedIds : undefined, classes: [], historicalDepartment: item.department, historicalProgramId: item.programId,
         };
         if (existing.has(assignmentKey(row))) continue;
         // Do not add the inactive learner to the names map used by current
@@ -224,6 +224,14 @@ export async function saveTeacherEvaluation(userId: string, input: {
 
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM TermEvaluationCampaign WHERE id = ${campaign.id} FOR UPDATE`;
+    // A former learner may have been reassigned after the teacher loaded the
+    // questionnaire. Check the campaign-only grant again under the same lock.
+    if (row.historicalDepartment) {
+      const grant = await tx.termEvaluationHistoricalAssignment.findUnique({ where: { campaignId_studentId_department: {
+        campaignId: campaign.id, studentId: row.studentId, department: row.historicalDepartment,
+      } } });
+      if (!grant || grant.teacherId !== row.teacherId || grant.programId !== row.historicalProgramId) throw new Error("This historical questionnaire has been reassigned. Copy your unsaved answers before reloading.");
+    }
     const [currentCampaign, previous] = await Promise.all([
       tx.termEvaluationCampaign.findUniqueOrThrow({ where: { id: campaign.id } }),
       (row.programId === universalEvaluationProgramId || row.programId === arabicTajweedEvaluationProgramId)
