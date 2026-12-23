@@ -22,6 +22,7 @@ function activityFilter(activity: ContributionActivity) {
 }
 
 export function activityLabel(source: string, reason: string) {
+  if (source === "QUIZ_OFFLINE") return reason;
   if (source === "QUIZ_LIVE_ANSWER") return "Live quiz credit (older record)";
   if (source === "TEACHER_CAMERA_STUDY_READY") return "Ready to learn: camera, books and study space";
   if (source === "TEACHER_POSITIVE_PARTICIPATION") return "Positive class participation";
