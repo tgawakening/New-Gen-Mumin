@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ReportWorkspace } from "@/components/admin/student-reports/ReportWorkspace";
 import { StudentReportPreview } from "@/components/admin/student-reports/StudentReportPreview";
 import { AdminLoginModal } from "@/components/admin/AdminLoginModal";
 import { CopyEvaluationLink } from "@/components/admin/CopyEvaluationLink";
@@ -91,14 +92,16 @@ function ProgrammeResponses({ programme, context }: { programme: ProgrammeGroup;
   </section>;
 }
 
-export default async function AdminTermReporting({ searchParams }: { searchParams: Promise<EvaluationFilters & { campaign?: string; message?: string; view?: string; tab?: string }> }) {
-  if ((await getCurrentSession())?.user.role !== "ADMIN") return <AdminLoginModal returnTo="/admin/term-reporting" />;
+export default async function AdminTermReporting({ searchParams }: { searchParams: Promise<EvaluationFilters & { campaign?: string; message?: string; view?: string; tab?: string; quiz?: string | string[] }> }) {
+  const session = await getCurrentSession();
+  if (session?.user.role !== "ADMIN" || session.user.status !== "ACTIVE") return <AdminLoginModal returnTo="/admin/term-reporting" />;
   const params = await searchParams;
-  // Read-only demo tab: no roster, evaluation or other academic DB queries.
+  // Private read-only report preparation, separate from the fictional demo.
   if (params.tab === "student-reports") return <div className="section-container space-y-5 py-6 text-[#22304a]">
     <div><Link href="/admin" className="text-sm underline">Admin dashboard</Link><h1 className="text-2xl font-bold">Term-End Reporting</h1></div>
     <ReportingTabs reports campaign={params.campaign} />
-    <StudentReportPreview />
+    <ReportWorkspace campaign={params.campaign} selected={(Array.isArray(params.quiz) ? params.quiz : params.quiz ? [params.quiz] : []).slice(0,100)} />
+    <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold">Fictional report template reference</summary><StudentReportPreview /></details>
   </div>;
   const terms = await db.academicTerm.findMany({ orderBy: [{ isActive: "desc" }, { endDate: "desc" }], include: { evaluationCampaign: true } });
   const active = terms.find(term => term.evaluationCampaign?.id === params.campaign && params.campaign)
