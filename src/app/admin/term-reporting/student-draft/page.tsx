@@ -1,0 +1,36 @@
+import Link from "next/link";
+import { getCurrentSession } from "@/lib/auth/session";
+import { AdminLoginModal } from "@/components/admin/AdminLoginModal";
+import { buildStudentDraft, loadReportWorkspace } from "@/lib/student-reports/live-data";
+
+export const dynamic = "force-dynamic";
+export default async function StudentDraft({ searchParams }: { searchParams: Promise<{ campaign?: string; student?: string; quiz?: string | string[] }> }) {
+  const session = await getCurrentSession();
+  if (!session || session.user.role !== "ADMIN" || session.user.status !== "ACTIVE") return <AdminLoginModal returnTo="/admin/term-reporting?tab=student-reports" />;
+  const params = await searchParams;
+  const keys = Array.isArray(params.quiz) ? params.quiz : params.quiz ? [params.quiz] : [];
+  const workspace = params.campaign && params.student ? await loadReportWorkspace(params.campaign) : null;
+  const draft = workspace && params.student ? await buildStudentDraft(workspace,params.student,keys.slice(0,100)) : null;
+  const back = new URLSearchParams({ tab: "student-reports", ...(params.campaign ? { campaign: params.campaign } : {}) });
+  keys.slice(0,100).forEach(key => back.append("quiz", key));
+  const backHref = "/admin/term-reporting?" + back.toString();
+  if (!draft) return <div className="section-container space-y-4 py-6"><Link href={backHref}>Back to reports</Link><p>No eligible submitted review is available for this learner.</p></div>;
+  const query = new URLSearchParams({ campaign: params.campaign!, student: params.student! });
+  keys.slice(0,100).forEach(key => query.append("quiz", key));
+  const pdf = "/admin/term-reporting/student-draft/pdf?" + query.toString();
+  return <main className="section-container space-y-4 py-6 text-[#22304a]">
+    <Link href={backHref} className="text-sm underline">Back to report preparation</Link>
+    <h1 className="text-2xl font-bold">{draft.student.name} · Private report draft</h1>
+    <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+      <strong>Not ready for printing or distribution</strong>
+      <ul className="list-disc pl-5">{draft.draftWarnings?.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+    </section>
+    <a className="inline-flex rounded-xl border bg-white px-4 py-2 font-semibold" href={pdf} target="_blank" rel="noopener">Open watermarked A4 preview</a>
+    <iframe title="Private draft PDF" src={pdf + "#view=FitH"} className="h-[75vh] min-h-[500px] w-full rounded-xl border" />
+    <section className="space-y-3 rounded-xl border bg-white p-4">
+      <h2 className="font-bold">Original submitted teacher remarks</h2>
+      <p className="text-sm text-slate-600">Review the original Unicode text here. The draft PDF font does not cover every script and emoji.</p>
+      {draft.evaluations.map((evaluation, index) => <article key={evaluation.id ?? index} className="rounded-xl border p-3"><h3 className="font-semibold">{evaluation.departmentLabel} · {evaluation.teacherName}</h3><p className="whitespace-pre-wrap break-words text-sm">{evaluation.remarks || "No remarks recorded."}</p></article>)}
+    </section>
+  </main>;
+}
