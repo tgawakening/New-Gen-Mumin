@@ -139,6 +139,69 @@ export default async function Page({ searchParams }: Props) {
     redirect(go("Recognition revoked and awarded points safely reversed."));
   }
 
+
+  async function creditOfflineQuiz(formData: FormData) {
+    "use server";
+    const admin = await getCurrentSession();
+    if (!admin || admin.user.role !== "ADMIN") redirect("/admin");
+    const studentId = String(formData.get("studentId") || "");
+    const day = String(formData.get("assessmentDay") || "");
+    const title = String(formData.get("assessmentTitle") || "").trim().replace(/\s+/g, " ");
+    const points = Number(formData.get("points"));
+    const basis = String(formData.get("basis") || "");
+    const now = new Date();
+    const start = new Date(day + "T00:00:00+05:00");
+    const end = new Date(start.getTime() + dayMs);
+    const today = new Date(now.getTime() + 5 * 3600000).toISOString().slice(0, 10);
+    if (!studentId || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(+start) ||
+        new Date(+start + 5 * 3600000).toISOString().slice(0, 10) !== day || day > today ||
+        !title || title.length > 70 || !Number.isInteger(points) || points < 1 || points > 1000 ||
+        !["Marked work", "Teacher-confirmed", "Parent-reported"].includes(basis) ||
+        formData.get("confirmed") !== "yes") {
+      redirect(go("Check the learner, date, assessment, evidence basis, points and confirmation.", "error"));
+    }
+    // Preserve the original assessment date in the ledger and the posting date in the reason.
+    // A single offline quiz credit per learner/day is deliberately conservative; review further cases separately.
+    const sourceId = "offline-quiz:" + day;
+    const reason = title + " (offline quiz; " + basis + "; posted " + today + ")";
+    let result: { notice: string; tone: "success" | "error" };
+    try {
+      result = await db.$transaction(async (tx) => {
+        const membership = await tx.houseMembership.findUnique({ where: { studentId } });
+        if (!membership || !canonicalQabilaName(membership.qabilaGroup)) {
+          return { notice: "Choose a learner with an assigned Qabila.", tone: "error" as const };
+        }
+        const existing = await tx.housePointLedger.findFirst({
+          where: {
+            studentId, points: { gt: 0 },
+            AND: [
+              { OR: [{ sourceType: { startsWith: "QUIZ" } }, { sourceType: "TEACHER_LIVE_QUIZ_ANSWER" }] },
+              { OR: [{ awardedAt: { gte: start, lt: end } }, { reason: { contains: title } }, { sourceType: "QUIZ_OFFLINE", sourceId }] },
+            ],
+          },
+          select: { id: true },
+        });
+        if (existing) return { notice: "A potential matching quiz credit already exists. Review complete history before awarding more points.", tone: "error" as const };
+        const inserted = await tx.housePointLedger.createMany({
+          data: [{ studentId, houseId: membership.houseId, points, reason, sourceType: "QUIZ_OFFLINE", sourceId,
+            awardedAt: day === today ? now : new Date(start.getTime() + 12 * 3600000) }],
+          skipDuplicates: true,
+        });
+        return inserted.count === 1
+          ? { notice: "Offline quiz credit saved for " + day + ": +" + points + " Qabila points.", tone: "success" as const }
+          : { notice: "This learner already has an offline quiz credit for this date. No points added.", tone: "error" as const };
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      console.error("Offline quiz credit failed", error);
+      redirect(go("Points were not confirmed as saved. Review complete history before retrying.", "error"));
+    }
+    revalidatePath("/admin/rewards");
+    revalidatePath("/admin/rewards/history");
+    revalidatePath("/student/rewards");
+    revalidatePath("/parent/rewards");
+    redirect(go(result.notice, result.tone));
+  }
+
   async function claim(formData: FormData) {
     "use server";
     const admin = await getCurrentSession();
@@ -166,6 +229,21 @@ export default async function Page({ searchParams }: Props) {
     <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[
       ["Current points", activeSummary.points, "Verified collective total"], ["Seven-day growth", `+${activeSummary.weeklyGrowth}`, "Net ledger movement"], ["Qabila members", activeSummary.members, "Current team membership"], ["Recognition earned", activeSummary.badges, "Active badges and awards"],
     ].map(([label, value, hint]) => <div key={String(label)} className="rounded-[22px] border border-[#dce4ed] bg-white p-5"><p className="text-3xl font-black text-[#22304a]">{String(value)}</p><p className="mt-1 font-bold text-[#46566a]">{String(label)}</p><p className="mt-1 text-xs text-[#7a8797]">{String(hint)}</p></div>)}</section>
+
+
+    <section id="offline-quiz-credit" className="rounded-[26px] border border-[#dce4ed] bg-white p-5 shadow-sm">
+      <h2 className="text-xl font-black text-[#22304a]">Credit an offline quiz</h2>
+      <p className="mt-2 text-sm text-[#617184]">For assessments completed outside the portal. Credits count toward Qabila totals on the selected Pakistan date. This does not create an academic result or a quiz attempt. Review existing points first; duplicate or potentially matching credits are blocked.</p>
+      <form action={creditOfflineQuiz} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1 text-sm font-semibold">Learner<select required name="studentId" defaultValue="" className="min-w-0 rounded-xl border border-[#dce4ed] bg-white p-3"><option value="" disabled>Choose learner</option>{memberGroups.map(group => <optgroup key={group.name} label={group.name}>{group.members.map(member => <option key={member.studentId} value={member.studentId}>{member.name}</option>)}</optgroup>)}</select></label>
+        <label className="grid gap-1 text-sm font-semibold">Assessment date (PKT)<input type="date" name="assessmentDay" required max={new Date(now.getTime() + 5 * 3600000).toISOString().slice(0, 10)} className="rounded-xl border border-[#dce4ed] bg-white p-3"/></label>
+        <label className="grid gap-1 text-sm font-semibold">Assessment title<input name="assessmentTitle" required maxLength={70} placeholder="e.g. Arabic test" className="rounded-xl border border-[#dce4ed] bg-white p-3"/></label>
+        <label className="grid gap-1 text-sm font-semibold">Qabila points<input type="number" min={1} max={1000} step={1} name="points" required className="rounded-xl border border-[#dce4ed] bg-white p-3"/></label>
+        <label className="grid gap-1 text-sm font-semibold">Evidence basis<select required name="basis" defaultValue="" className="rounded-xl border border-[#dce4ed] bg-white p-3"><option value="" disabled>Select evidence</option><option>Marked work</option><option>Teacher-confirmed</option><option>Parent-reported</option></select></label>
+        <label className="flex items-center gap-2 self-end rounded-xl border border-[#dce4ed] p-3 text-sm"><input type="checkbox" name="confirmed" value="yes" required/> I reviewed the date, learner and existing credits.</label>
+        <div className="sm:col-span-2 lg:col-span-3"><button className="rounded-full bg-[#22304a] px-5 py-3 text-sm font-bold text-white" type="submit">Save offline quiz credit</button></div>
+      </form>
+    </section>
 
     <section id="qabila-members" className="rounded-[26px] border border-[#dce4ed] bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4">
