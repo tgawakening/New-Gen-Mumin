@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { createReadOnlyRosterResolver } from "@/lib/live-classes/service";
 import { learnerRosterName } from "@/lib/students/roster-name";
 import { adminEvaluationData } from "@/lib/term-evaluations/service";
-import { departmentCoverage, departmentLabels, departments, designatedTeacher, isTestLearner, reportDepartment, uniqueScore, type ReportDepartment, type ScoreRecord } from "./readiness";
+import { departmentCoverage, departmentLabels, departments, historicalReviewTeacher, isTestLearner, reportDepartment, uniqueScore, type ReportDepartment, type ScoreRecord } from "./readiness";
 import { submittedTeacherEvaluation, type StudentReportData } from "./model";
 import { requiredReportPacks, reportPacks } from "./packs";
 import { reportFontMetrics } from "./font-metrics";
@@ -62,12 +62,15 @@ export async function loadReportWorkspace(campaignId?: string) {
     programmes: student.enrollments.map(enrollment => relevant.find(program => program.id === enrollment.programId)?.title + " (" + enrollment.status.toLowerCase() + ")"),
     scopes: departments.filter(department => student.enrollments.some(enrollment => relevant.some(program => program.id === enrollment.programId && program.department === department))),
     assignments: historical.filter(item => item.studentId === student.id),
+    // Even a saved draft or withdrawn response must remain with its original author.
+    lockedDepartments: historical.filter(item => item.studentId === student.id && evaluation.rows.some(row =>
+      row.studentId === student.id && row.teacherId === item.teacherId && row.evaluation)).map(item => item.department),
     choices: departments.flatMap(department => {
       const programIds = student.enrollments.map(item => item.programId).filter(id => relevant.some(program => program.id === id && program.department === department));
       return teachers.flatMap(teacher => {
         const name = [teacher.user.firstName, teacher.user.lastName].filter(Boolean).join(" ");
         const programId = teacher.programAssignments.find(row => programIds.includes(row.programId))?.programId;
-        return programId && designatedTeacher(department, name) ? [{ department, teacherId: teacher.id, name, programId }] : [];
+        return programId && historicalReviewTeacher(department, name) ? [{ department, teacherId: teacher.id, name, programId }] : [];
       });
     }),
   }));

@@ -101,18 +101,20 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
     </section>
     <section className={panel}>
       <h2 className="text-xl font-bold">Former learner review candidates</h2>
-      <p className="text-sm text-slate-600">Potential historical participants outside current eligibility. Verify identity, term participation and original teaching assignment. Do not reactivate enrolment solely to collect a questionnaire. Assign the original teacher here. This creates a campaign-only questionnaire in the existing teacher portal without restoring enrolment.</p>
+      <p className="text-sm text-slate-600">Potential historical participants outside current eligibility. Verify identity, term participation and the appropriate reviewing teacher. Assign or reassign a pending questionnaire here. Saved responses remain locked to their original teacher. These campaign-only assignments do not restore enrolments.</p>
       {workspace.former.length ? <ul className="divide-y">{workspace.former.map(student => <li key={student.id} className="py-3 space-y-2"><span className="font-semibold">{student.name}</span><div className="text-sm text-slate-600">{student.programmes.join(" · ")}</div>
         <form action={assignFormerLearner} className="flex flex-wrap items-end gap-2">
           <input type="hidden" name="campaign" value={workspace.campaign.id}/><input type="hidden" name="student" value={student.id}/>
           {student.scopes.map(department => {
             const assigned = student.assignments.find(row => row.department === department);
             const choices = student.choices.filter(row => row.department === department);
+            const locked = student.lockedDepartments.includes(department);
             return <label key={department} className="text-xs font-semibold">{departmentLabels[department]}
-              <select aria-label={student.name + " historical " + department} name={department} defaultValue={assigned?.teacherId ?? ""} disabled={Boolean(assigned)} className="block rounded border p-2"><option value="">Not assigned yet</option>{choices.map(choice => <option key={choice.teacherId} value={choice.teacherId}>{choice.name}</option>)}</select>
+              <input type="hidden" name={"previous:" + department} value={assigned?.teacherId ?? ""}/>
+              <select aria-label={student.name + " historical " + department} name={department} defaultValue={assigned?.teacherId ?? ""} disabled={locked || workspace.campaign.status !== "OPEN"} className="block rounded border p-2"><option value="" disabled={Boolean(assigned)}>Not assigned yet</option>{assigned && !choices.some(choice => choice.teacherId === assigned.teacherId) && <option value={assigned.teacherId}>Current assigned teacher (unavailable)</option>}{choices.map(choice => <option key={choice.teacherId} value={choice.teacherId}>{choice.name}</option>)}</select>
             </label>;
           })}
-          <button disabled={workspace.campaign.status !== "OPEN" || student.assignments.length === student.scopes.length} className={button}>Assign historical questionnaires</button>
+          <button disabled={workspace.campaign.status !== "OPEN" || student.scopes.every(department => student.lockedDepartments.includes(department))} className={button}>Assign historical questionnaires</button>
         </form>
       </li>)}</ul> : <p>No former learner candidates located from the retained enrolment records.</p>}
     </section>

@@ -12,7 +12,7 @@ function load(path, dependencies = {}) {
     .replace(/^import\s+\{([^}]+)\}\s+from\s+["']([^"']+)["'];?$/gm, (_, bindings, name) => 'const {' + bindings + '} = require(' + JSON.stringify(name) + ');')
     .replace(/^export\s+(async function|function|const|class)\s+(\w+)/gm, (_, kind, name) => { names.push(name); return kind + ' ' + name; })
     + '\n' + names.map(name => 'exports.' + name + ' = ' + name + ';').join('\n');
-  vm.runInNewContext(source, { exports, require: name => {
+  vm.runInNewContext(source, { exports, URLSearchParams, require: name => {
     if (!(name in dependencies)) throw Error('Unexpected dependency ' + name);
     return dependencies[name];
   } });
@@ -103,6 +103,35 @@ test('one unified Arabic programme, designated teacher scope, missing and confli
   assert.equal(readiness.departmentCoverage('arabic',[row,{...row,key:'2',teacherName:'Afira Tahir',status:'PENDING'}]).conflict, true);
   assert.equal(readiness.departmentCoverage('arabic',[{...row,eligible:false}]).submitted.length,0);
   assert.equal(readiness.departmentCoverage('seerah',[{...row,programme:'Seerah',teacherName:'Other teacher'}]).submitted.length,0);
+});
+test('additional Seerah reviewer counts only for an explicit historical grant', () => {
+  const row = { key: '1', programme: "The Prophet's Seerah", teacherName: 'Sabah Abdissamee', eligible: true, status: 'SUBMITTED' };
+  assert.equal(readiness.historicalReviewTeacher('seerah', row.teacherName), true);
+  assert.equal(readiness.historicalReviewTeacher('arabic', row.teacherName), false);
+  assert.equal(readiness.departmentCoverage('seerah', [row]).complete, false);
+  assert.equal(readiness.departmentCoverage('seerah', [{...row, historicalDepartment:'seerah'}]).complete, true);
+  assert.equal(readiness.departmentCoverage('seerah', [{...row, historicalDepartment:'seerah', eligible:false}]).complete, false);
+});
+
+test('administrator may reassign an unanswered historical questionnaire but never one with saved work', async () => {
+  const grant = {campaignId:'campaign', studentId:'former', department:'seerah', teacherId:'original', programId:'seerah'};
+  let saved = false, writes = 0;
+  const db = {
+    $queryRaw:async()=>[],
+    $transaction:async fn=>fn(db),
+    termEvaluationCampaign:{findUnique:async()=>({status:'OPEN'})},
+    termEvaluationHistoricalAssignment:{findUnique:async()=>grant,upsert:async({update})=>{writes++;Object.assign(grant,update)}},
+    termEvaluation:{findFirst:async()=>saved?{id:'saved'}:null},
+  };
+  const workspace = {campaign:{status:'OPEN'}, former:[{id:'former',assignments:[grant],lockedDepartments:[],choices:[{department:'seerah',teacherId:'replacement',programId:'seerah'}]}]};
+  const actions = load('src/app/admin/term-reporting/report-actions.ts', {
+    'next/navigation':{redirect:url=>{throw new Error(url)}}, '@/lib/auth/session':{getCurrentSession:async()=>({user:{id:'admin',role:'ADMIN',status:'ACTIVE'}})},
+    '@/lib/db':{db}, '@/lib/student-reports/live-data':{loadReportWorkspace:async()=>workspace}, '@/lib/student-reports/readiness':readiness,
+  });
+  const form = new FormData(); form.set('campaign','campaign'); form.set('student','former'); form.set('seerah','replacement'); form.set('previous:seerah','original');
+  saved=true; await assert.rejects(actions.assignFormerLearner(form), /authorship\+is\+protected/); assert.equal(writes,0);
+  saved=false; form.set('previous:seerah','different'); await assert.rejects(actions.assignFormerLearner(form),/assignment\+changed/); assert.equal(writes,0);
+  form.set('previous:seerah','original'); await assert.rejects(actions.assignFormerLearner(form), /Historical\+questionnaires\+assigned/); assert.equal(writes,1); assert.equal(grant.teacherId,'replacement');
 });
 test('graded evidence excludes ambiguous and invalid attempts', () => {
   const score = { studentId: 'fictional', earned: 18, maximum: 20 };

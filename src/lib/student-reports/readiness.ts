@@ -19,9 +19,15 @@ export function reportDepartment(slug: string, title = ""): ReportDepartment | u
 export function designatedTeacher(department: ReportDepartment, name: string) {
   return faculty[department].includes(normal(name));
 }
-export type CoverageResponse = { key: string; teacherName: string; programme: string; eligible: boolean; status: string };
+// Additional faculty may be expressly selected for historical learners only.
+// Do not change the designated teachers for the active student population.
+export function historicalReviewTeacher(department: ReportDepartment, name: string) {
+  return designatedTeacher(department, name) || (department === "seerah" && normal(name) === "sabah abdissamee");
+}
+export type CoverageResponse = { key: string; teacherName: string; programme: string; eligible: boolean; status: string; historicalDepartment?: string };
 export function departmentCoverage<T extends CoverageResponse>(department: ReportDepartment, rows: T[]) {
-  const assigned = rows.filter(row => row.eligible && reportDepartment("", row.programme) === department && designatedTeacher(department, row.teacherName));
+  const assigned = rows.filter(row => row.eligible && reportDepartment("", row.programme) === department &&
+    (designatedTeacher(department, row.teacherName) || (row.historicalDepartment === department && historicalReviewTeacher(department, row.teacherName))));
   const submitted = assigned.filter(row => row.status === "SUBMITTED");
   const distinctTeachers = new Set(assigned.map(row => normal(row.teacherName)));
   const conflict = distinctTeachers.size > 1 || submitted.length > 1;

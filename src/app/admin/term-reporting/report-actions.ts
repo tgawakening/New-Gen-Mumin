@@ -56,18 +56,27 @@ export async function assignFormerLearner(form: FormData) {
   const student = workspace?.former.find(row => row.id === form.get("student"));
   if (!workspace || !student || workspace.campaign.status !== "OPEN") done(id, "Select a verified former learner in an open campaign.");
   const selected = departments.flatMap(department => {
-    if (student.assignments.some(row => row.department === department)) return [];
+    const existing = student.assignments.find(row => row.department === department);
     const choice = student.choices.find(row => row.department === department && row.teacherId === form.get(department));
-    return choice ? [{ campaignId: id, studentId: student.id, department, teacherId: choice.teacherId, programId: choice.programId, createdByUserId: actor }] : [];
+    if (!choice || existing?.teacherId === choice.teacherId || (existing && student.lockedDepartments.includes(department))) return [];
+    return [{ expectedTeacher: String(form.get("previous:" + department) ?? ""), grant: { campaignId: id, studentId: student.id, department, teacherId: choice.teacherId, programId: choice.programId, createdByUserId: actor } }];
   });
-  if (!selected.length) done(id, "Choose an eligible teacher for a previously enrolled department.");
-  await db.$transaction(async tx => {
+  if (!selected.length) done(id, "Choose an eligible teacher for a previously enrolled department with no saved response.");
+  const message = await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM TermEvaluationCampaign WHERE id = ${id} FOR UPDATE`;
     const campaign = await tx.termEvaluationCampaign.findUnique({ where: { id } });
-    if (campaign?.status !== "OPEN") return;
-    // Existing grants are immutable in this workflow; reassignment requires
-    // explicit administrator review so submitted evaluations remain attributable.
-    await tx.termEvaluationHistoricalAssignment.createMany({ data: selected, skipDuplicates: true });
+    if (campaign?.status !== "OPEN") return "Campaign is no longer open.";
+    for (const { grant, expectedTeacher } of selected) {
+      const current = await tx.termEvaluationHistoricalAssignment.findUnique({ where: { campaignId_studentId_department: { campaignId: id, studentId: student.id, department: grant.department } } });
+      if ((current?.teacherId ?? "") !== expectedTeacher) return "An assignment changed. Review the current choices and try again.";
+      if (current && await tx.termEvaluation.findFirst({ where: { campaignId: id, studentId: student.id, teacherId: current.teacherId }, select: { id: true } })) {
+        return "A teacher has saved an evaluation. Its authorship is protected; no assignments were changed.";
+      }
+    }
+    for (const { grant } of selected) {
+      await tx.termEvaluationHistoricalAssignment.upsert({ where: { campaignId_studentId_department: { campaignId: id, studentId: student.id, department: grant.department } }, create: grant, update: { teacherId: grant.teacherId, programId: grant.programId, createdByUserId: actor, createdAt: new Date() } });
+    }
+    return "Historical questionnaires assigned. Teachers see them in Term-End Evaluations; no enrolment was restored.";
   });
-  done(id, "Historical questionnaires assigned. Teachers see them in Term-End Evaluations; no enrolment was restored.");
+  done(id, message);
 }
