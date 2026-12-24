@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const form = await request.formData();
   const campaignId = String(form.get("campaign") ?? "");
   const packKey = String(form.get("pack") ?? "");
-  const done = (message: string) => Response.redirect(new URL("/admin/term-reporting?"+new URLSearchParams({tab:"student-reports",campaign:campaignId,message}),request.url),303);
+  const done = (message: string) => new Response(null,{status:303,headers:{Location:"/admin/term-reporting?"+new URLSearchParams({tab:"student-reports",campaign:campaignId,message}),"Cache-Control":"no-store"}});
   if (!reportPacks.some(pack => pack.key === packKey) || !await db.termEvaluationCampaign.findUnique({where:{id:campaignId},select:{id:true}})) return done("Choose a valid campaign and document category.");
   const file = form.get("pdf");
   if (!(file instanceof File) || file.size === 0 || file.size > maxLength || form.get("confirmed") !== "yes") return done("Select a PDF up to 8 MB and confirm that no individual learner records are included.");

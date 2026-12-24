@@ -21,10 +21,11 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
         {[
           ["Eligible learners", learners.length],
           ["Review coverage complete", learners.filter(student => student.complete).length],
-          ["Partial or conflicting", learners.filter(student => student.submitted && !student.complete).length],
+          ["Partial or conflicting", learners.filter(student => !student.complete).length],
           ["Excluded from drafts", workspace.settingsLearners.filter(student => student.excluded).length],
         ].map(([label, value]) => <div key={label} className="rounded-xl border bg-slate-50 p-3"><div className="text-2xl font-bold">{value}</div><div className="text-sm">{label}</div></div>)}
       </div>
+      <Link prefetch={false} className={button} href={path+"/data-gaps?"+new URLSearchParams({campaign:workspace.campaign.id})}>Review missing records by learner</Link>
       {workspace.excluded.length > 0 && <p className="text-sm">Excluded inactive or test-labelled profiles from the current preparation list: {workspace.excluded.length}. No records deleted.</p>}
       <form action={saveReportPreparation} className="space-y-3">
       <input type="hidden" name="campaign" value={workspace.campaign.id} />
@@ -51,7 +52,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
                 </>}
                 <label className="block text-xs"><input type="checkbox" aria-label={"Exclude " + student.name} name={"exclude:" + student.id} defaultChecked={student.excluded} /> Exclude from drafts</label>
               </td>
-              <td className="p-2">{student.excluded ? <span className="text-xs text-slate-500">Excluded</span> : student.submitted ? <Link prefetch={false} className={button} href={path + "/student-draft?" + query.toString()}>Preview</Link> : <span className="text-xs text-slate-500">Awaiting teacher review</span>}</td>
+              <td className="p-2">{student.excluded ? <span className="text-xs text-slate-500">Excluded</span> : student.coverage.length ? <Link prefetch={false} className={button} href={path + "/student-draft?" + query.toString()}>Preview</Link> : <span className="text-xs text-slate-500">No report scope</span>}</td>
             </tr>;
           })}</tbody>
         </table>
@@ -95,7 +96,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
           ["Arabic · Afira Tahir", "Approved class learning report and next-term planner. Separate individual marks from shared class assessment documents."],
           ["Seerah · Mehran Raziq", "Seerah report and planner for enrolled learners."],
           ["Leadership · Javeria Khuram", "Leadership & Life Skills report and planner for enrolled learners."],
-          ["Community Building", "Short proposed January–June community overview inside each individual report."],
+          ["Community Building", "Brief January–June planned focus included in individual reports."],
         ].map(([label, rule]) => <tr key={label} className="border-b"><td className="p-2 font-semibold">{label}</td><td className="p-2">{rule}</td></tr>)}
       </tbody></table></div>
     </section>

@@ -21,8 +21,10 @@ function load(path, dependencies = {}) {
 
 const model = load('src/lib/student-reports/model.ts');
 const metrics = load('src/lib/student-reports/font-metrics.ts');
+const unicodeMetrics = load('src/lib/student-reports/unicode-metrics.ts');
+const reportText = load('src/lib/student-reports/report-text.ts', {'./font-metrics':metrics,'./unicode-metrics':unicodeMetrics});
 const { demoStudentReport: demo } = load('src/lib/student-reports/demo.ts');
-const { A4, layoutStudentReport, measureText } = load('src/lib/student-reports/layout.ts', { './model': model, './font-metrics': metrics });
+const { A4, layoutStudentReport, measureText } = load('src/lib/student-reports/layout.ts', { './model': model, './report-text': reportText });
 const body = pages => pages.flatMap(page => page.commands.filter(x => x.type === 'text').map(x => x.text)).join('\n');
 
 function checkGeometry(pages) {
@@ -155,6 +157,8 @@ test('private single-department draft fits pages, includes long comments and wat
   assert.ok(content.includes('PROGRAMMES'));
   assert.ok(!content.includes('ARABIC CLASS'));
   assert.ok(content.includes('END_OF_FEEDBACK'));
+  assert.ok(!content.includes('Class confirmation pending.'));
+  assert.ok(!content.includes('Preparation checks'));
   assert.ok(content.includes('4 distinct submitted assignments'));
   assert.ok(pages.every(page=>page.commands.some(c=>c.type==='text' && c.text.includes('ADMIN DRAFT'))));
   checkGeometry(pages);
@@ -179,12 +183,13 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
     missionAttempt:{findMany:async()=>[{submissionDay:'2026-08-01'}]},
     recognitionAward:{findMany:async()=>[]},parentRecognitionAward:{findMany:async()=>[]},
     assignmentSubmission:{findMany:async()=>[{assignmentId:'a'},{assignmentId:'a'}]},
+    attendanceRecord:{findMany:async()=>[{scheduleId:'class',attendanceDay:'2026-08-01',lessonDate:date},{scheduleId:'class',attendanceDay:'2026-08-01',lessonDate:date}]}, communityMessage:{findMany:async()=>[{createdAt:date},{createdAt:date}]},
   };
   const live = load('src/lib/student-reports/live-data.ts', {
     '@/lib/db':{db}, '@/lib/live-classes/service':{createReadOnlyRosterResolver:()=>({read:{eligible:async id=>roster[id]}})},
     '@/lib/students/roster-name':{learnerRosterName:student=>student.displayName},
     '@/lib/term-evaluations/service':{adminEvaluationData:async()=>({rows:[row]})},
-    './readiness':readiness,'./model':model,'./font-metrics':metrics, './packs':load('src/lib/student-reports/packs.ts', {}),
+    './readiness':readiness,'./model':model,'./report-text':reportText, './packs':load('src/lib/student-reports/packs.ts', {}),
   });
   const workspace = await live.loadReportWorkspace('campaign');
   assert.equal(workspace.learners.length,1);
@@ -201,6 +206,8 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(report.homeworkSubmittedCount,1);
   assert.equal(report.community.netPoints,8);
   assert.equal(report.community.fardh.markedComplete,3);
+  assert.equal(report.community.participation.classEvents,1);
+  assert.equal(report.community.participation.communityChatDays,1);
   assert.ok(!JSON.stringify(report).includes('CONFIDENTIAL'));
   assert.equal(await live.buildStudentDraft(workspace,'other',[]),null);
 });
@@ -222,7 +229,35 @@ test('departmental appendix preserves every source page in A4 draft PDF', async 
   const source = await PDFDocument.create();
   source.addPage([595.28,841.89]).drawText('Full source page 1');
   source.addPage([500,600]).drawText('Full source page 2');
+  source.addPage([841.89,595.28]).drawText('Landscape planner');
   const result = await PDFDocument.load(await appendReportPacks(await base.save(),[{contents:await source.save(),label:'example'}]));
-  assert.equal(result.getPageCount(),3);
-  assert.ok(result.getPages().every(page=>Math.abs(page.getWidth()-595.28)<.01 && Math.abs(page.getHeight()-841.89)<.01));
+  assert.equal(result.getPageCount(),4);
+  assert.ok(result.getPages().slice(0,3).every(page=>Math.abs(page.getWidth()-595.28)<.01 && Math.abs(page.getHeight()-841.89)<.01));
+  assert.ok(result.getPages()[3].getWidth()>result.getPages()[3].getHeight());
+});
+
+test('live student reports preserve missing evidence without internal preparation copy or fake scores',()=>{
+  const data=structuredClone(demo);data.mode='student';data.draft=true;data.enrolledDepartments=['seerah','life-skills'];
+  data.assessments=[{department:'seerah',label:'Seerah',evidence:'INTERNAL ISSUE'},{department:'life-skills',label:'Leadership'}];
+  data.evaluations=data.evaluations.filter(e=>e.department==='seerah');
+  data.roadmaps=data.roadmaps.filter(e=>e.department!=='arabic').map(e=>({department:e.department,label:e.label}));
+  data.draftWarnings=['PRIVATE ADMIN CHECK'];data.reportPackNote='PRIVATE PACK WARNING';
+  delete data.community;delete data.homework;delete data.communityPlanner;
+  const pages=layoutStudentReport(data,3),text=body(pages);
+  for(const value of ['No assessment recorded','No homework submission activity recorded','No community or tracker activity recorded'])assert.ok(text.includes(value),value);
+  for(const value of ['INTERNAL ISSUE','PRIVATE ADMIN CHECK','PRIVATE PACK WARNING','ARABIC CLASS','0%'])assert.ok(!text.includes(value),value);
+  assert.ok(text.includes('1 / '+(pages.length+3)));
+});
+test('PDF font covers observed teacher remarks and original Arabic titles',()=>{
+  for(const phrase of ['Well done! ❤️ 😂','كيف الحال؟','اللغة العربية','العربیہ بین یدی أولادنا','ﷺ']) {
+    assert.equal(reportText.unsupportedReportText(phrase),false,phrase);
+    assert.equal(reportText.fontFor(phrase,'regular'),'unicode');
+  }
+  assert.equal(reportText.printableText('❤️ 😂'),'❤ \uE000');
+});
+test('three-department student preview handles long and short teacher remarks and remains within print margins',()=>{
+  const data=structuredClone(demo);data.mode='student';data.draft=true;data.enrolledDepartments=['arabic','seerah','life-skills'];
+  data.evaluations.forEach((item,i)=>item.remarks=i===1?'A detailed reflection on progress. '.repeat(180)+'LONG_END':'Short teacher review '+i);
+  data.includedPackLabels=['Class report','Planner'];data.draftWarnings=['INTERNAL'];
+  const pages=layoutStudentReport(data),text=body(pages);assert.ok(text.includes('LONG_END'));assert.ok(text.includes('Short teacher review 0'));assert.ok(text.includes('Short teacher review 2'));assert.ok(!text.includes('INTERNAL'));checkGeometry(pages);
 });

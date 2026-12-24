@@ -6,7 +6,7 @@ import { adminEvaluationData } from "@/lib/term-evaluations/service";
 import { departmentCoverage, departmentLabels, departments, historicalReviewTeacher, isTestLearner, reportDepartment, uniqueScore, type ReportDepartment, type ScoreRecord } from "./readiness";
 import { submittedTeacherEvaluation, type StudentReportData } from "./model";
 import { requiredReportPacks, reportPacks } from "./packs";
-import { reportFontMetrics } from "./font-metrics";
+import { unsupportedReportText } from "./report-text";
 
 const day = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 const dateLabel = (date: Date) => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "Asia/Karachi" }).format(date);
@@ -162,26 +162,25 @@ export async function loadQuizCandidates(workspace: Workspace): Promise<QuizCand
   return candidates.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }
 
-function unsupportedText(value?: string) {
-  return !!value && Array.from(value).some(char => !/\s/u.test(char) && reportFontMetrics.regular.widths[char.codePointAt(0)!] === undefined);
-}
-
-export async function buildStudentDraft(workspace: Workspace, studentId: string, selectedKeys: string[], requestedArabicLevel?: string) {
+export async function buildStudentDraft(workspace: Workspace, studentId: string, selectedKeys: string[], requestedArabicLevel?: string, preloadedCandidates?: QuizCandidate[]) {
   selectedKeys = selectedKeys.length ? selectedKeys : workspace.quizKeys;
   const learner = workspace.learners.find(student => student.id === studentId);
-  if (!learner || !learner.submitted) return null;
+  if (!learner || !learner.coverage.length) return null;
   const term = workspace.campaign.term;
   const window = { gte: term.startDate, lte: term.endDate };
   const days = { gte: day(term.startDate), lte: day(term.endDate) };
-  const [student, candidates, ledger, prayers, sunnah, awards, familyAwards, homework] = await Promise.all([
-    db.studentProfile.findUnique({ where: { id: studentId }, select: { houseMembership: { include: { house: true } } } }),
-    selectedKeys.length ? loadQuizCandidates(workspace) : Promise.resolve([]),
+  const [student, candidates, ledger, prayers, sunnah, awards, familyAwards, homework, attendance, messages] = await Promise.all([
+    db.studentProfile.findUnique({ where: { id: studentId }, select: { userId: true, houseMembership: { include: { house: true } } } }),
+    preloadedCandidates ?? (selectedKeys.length ? loadQuizCandidates(workspace) : Promise.resolve([])),
     db.housePointLedger.findMany({ where: { studentId, awardedAt: window }, select: { sourceType: true, points: true } }),
     db.fardhPrayerDay.findMany({ where: { studentId, dayKey: days } }),
     db.missionAttempt.findMany({ where: { studentId, submittedAt: { not: null }, submissionDay: days, mission: { title: { contains: "Sunnah Tracker" } } }, select: { submissionDay: true } }),
     db.recognitionAward.findMany({ where: { isPublic: true, revokedAt: null, awardedAt: window, OR: [{ studentId }, { secondStudentId: studentId }, { additionalRecipients: { some: { studentId } } }] }, select: { id: true, title: true, badgeKey: true, awardedAt: true, featuredWeek: true, description: true, secondStudentId: true, additionalRecipients: { select: { studentId: true } } } }),
     db.parentRecognitionAward.findMany({ where: { pointsStudentId: studentId, parentId: { not: null }, isPublic: true, revokedAt: null, awardedAt: window, badgeKey: "MUM_OF_WEEK" }, select: { id: true, title: true, featuredWeek: true, description: true } }),
     db.assignmentSubmission.findMany({ where: { studentId, submittedAt: window, status: { in: ["SUBMITTED", "REVIEWED"] }, assignment: { programId: { in: workspace.relevant.filter(program => learner.coverage.some(c => c.department === program.department)).map(program => program.id) } } }, select: { assignmentId: true } }),
+    db.attendanceRecord.findMany({where:{studentId, lessonDate:window, status:{in:["PRESENT","LATE"]}, scheduleId:{not:null}, enrollment:{programId:{in:workspace.relevant.filter(program=>learner.coverage.some(c=>c.department===program.department)).map(program=>program.id)}}},select:{scheduleId:true,attendanceDay:true,lessonDate:true}}),
+    db.communityMessage.findMany({where:{createdAt:window,status:"VISIBLE",author:{studentProfile:{is:{id:studentId}}},room:{type:{in:["CLASS_ROOM","BOYS_CIRCLE","GIRLS_CIRCLE","PROJECT_TEAM","MENTOR_QA"]}}},select:{createdAt:true}}),
+
   ]);
   if (!student) return null;
   const warnings: string[] = [];
@@ -190,7 +189,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
     // Show every already submitted designated response in the private draft.
     return c.submitted.flatMap(row => {
       const result = submittedTeacherEvaluation({ status: row.status, department: c.department, departmentLabel: departmentLabels[c.department], teacherName: row.teacherName, id: row.evaluation?.id, answers: row.evaluation?.answers });
-      if (unsupportedText(result?.remarks)) warnings.push(row.teacherName + ": original remarks contain characters outside the current embedded PDF font. Check the original response before release.");
+      if (unsupportedReportText(result?.remarks)) warnings.push(row.teacherName + ": original remarks contain characters outside the current embedded PDF font. Check the original response before release.");
       return result ? [result] : [];
     });
   });
@@ -201,10 +200,12 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
     const distinct = new Set(records.map(record => record.quizId));
     const valid = records.flatMap(record => record.scores.filter(score => score.studentId === studentId));
     const consistent = records.length === distinct.size && valid.length > 0;
+    if (!consistent) warnings.push(departmentLabels[c.department]+": "+(records.length ? "Selected quiz evidence is incomplete, missing or has overlapping runs." : "No approved assessment selected."));
+    else if(valid.length < records.length) warnings.push(departmentLabels[c.department]+": Some selected assessments lack a verified score for this learner; only recorded scores are included.");
     const scored = records.filter(record => record.scores.some(score => score.studentId === studentId));
     return { department: c.department, label: departmentLabels[c.department], ...(consistent ? {
       obtainedMarks: valid.reduce((sum, score) => sum + score.earned, 0), maximumMarks: valid.reduce((sum, score) => sum + score.maximum, 0),
-      evidence: scored.map(record => (unsupportedText(record.title) ? departmentLabels[c.department] + " assessment" : record.title) + " (" + record.date + ")").join("; ") + (valid.length < records.length ? "; other selected assessments lack a verified record for this learner and are excluded." : ""),
+      evidence: scored.map(record => (unsupportedReportText(record.title) ? departmentLabels[c.department] + " assessment" : record.title) + "\n" + record.date).join("\n"),
     } : { evidence: records.length ? "Selected quiz evidence incomplete or has overlapping runs; verify before inclusion." : "No assessment selected for review." }) };
   });
   const category = (source: string) => /SUNNAH/.test(source) ? "Sunnah tracker" : /FARDH|PRAYER/.test(source) ? "Fardh tracker" : /QUIZ/.test(source) ? "Quiz credits" : /ATTENDANCE|JOIN/.test(source) ? "Class joining credits" : /HOMEWORK|ASSIGNMENT/.test(source) ? "Homework credits" : /BADGE|RECOGNITION|CERTIFICATE/.test(source) ? "Recognition credits" : /QABILA|COMMUNITY/.test(source) ? "Community credits" : "Other recorded credits";
@@ -219,15 +220,26 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const badeeGroup = arabicTeachers.length === 1 && arabicTeachers[0].toLowerCase() === "abdul badee";
   const savedLevel = learner.saved?.arabicLevel ?? requestedArabicLevel;
   const arabicLevel = badeeGroup && (savedLevel === "beginner" || savedLevel === "advanced") ? savedLevel : undefined;
-  const safeClassNames = classes.filter(title => !unsupportedText(title));
+  const safeClassNames = classes.filter(title => !unsupportedReportText(title));
   const classLabel = arabicLevel ? "Abdul Badee • " + (arabicLevel === "advanced" ? "Advanced Arabic" : "Beginner / Basic Arabic")
     : safeClassNames.length ? safeClassNames.join(", ")
-      : arabicTeachers.length ? arabicTeachers.join(" / ") + " group" + (badeeGroup ? " (level pending)" : "")
+      : arabicTeachers.length ? arabicTeachers.join(" / ") + " group"
       : undefined;
   if (badeeGroup && !arabicLevel) warnings.push("Confirm beginner or advanced Arabic placement for this preview.");
-  if (selected.some(candidate => unsupportedText(candidate.title))) warnings.push("Arabic-script assessment titles are displayed using English department labels in the PDF. The original titles are retained in the assessment list.");
-  if (unsupportedText(learner.name)) warnings.push("Learner name needs a PDF font check.");
-  warnings.push("Departmental packs and class mapping must be approved before compilation. Marks use selected, unambiguous portal evidence and current quiz definitions; review class/score evidence before approval. Qabila credits are grouped by recorded award date.");
+  if (selected.some(candidate => unsupportedReportText(candidate.title))) warnings.push("Arabic-script assessment titles are displayed using English department labels in the PDF. The original titles are retained in the assessment list.");
+  if (unsupportedReportText(learner.name)) warnings.push("Learner name needs a PDF font check.");
+  if (awards.some(a=>unsupportedReportText(a.title)||(!a.secondStudentId&&!a.additionalRecipients.length&&unsupportedReportText(a.description)))||familyAwards.some(a=>unsupportedReportText(a.title)||unsupportedReportText(a.description))) warnings.push("Recognition text contains an unsupported print character. Review the original award before printing.");
+  if (!homework.length) warnings.push("No verified portal homework submission records in the term.");
+  if (!ledger.length) warnings.push("No Qabila point ledger entries in the term.");
+  if (!student.houseMembership?.qabilaGroup) warnings.push("Qabila membership not recorded.");
+  if (!sunnah.length && !ledger.some(row=>/SUNNAH/.test(row.sourceType))) warnings.push("No Sunnah tracker records in the term.");
+  if (!prayers.length) warnings.push("No Fardh tracker records in the term.");
+  if (!awards.some(award=>award.badgeKey!=="MUMIN_OF_WEEK")) warnings.push("No character badge records in the term.");
+  if (!awards.some(award=>award.badgeKey==="MUMIN_OF_WEEK")) warnings.push("No Mumin/Mumina of the Week records in the term.");
+  if (!familyAwards.length) warnings.push("No linked Mum of the Week records in the term.");
+  if (!attendance.length) warnings.push("No confirmed present or late class participation records in the term.");
+  if (!messages.length) warnings.push("No visible community chat activity recorded in the term.");
+  warnings.push("Confirm optional omissions and assessment/class evidence before final printing.");
   const result: StudentReportData = {
     mode: "student", draft: true,
     draftWarnings: warnings,
@@ -242,36 +254,36 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
       netPoints: ledger.length ? ledger.reduce((sum, row) => sum + row.points, 0) : undefined,
       contributions: Array.from(totals, ([label, points]) => ({ category: label, label, points })),
       badges: awards.filter(award => award.badgeKey !== "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, earnedAt: day(award.awardedAt) })),
-      weeklyRecognition: awards.filter(award => award.badgeKey === "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || day(award.awardedAt), reason: !award.secondStudentId && !award.additionalRecipients.length && !unsupportedText(award.description) ? award.description : undefined })),
-      linkedFamilyRecognition: familyAwards.map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || undefined, reason: !unsupportedText(award.description) ? award.description : undefined })),
+      weeklyRecognition: awards.filter(award => award.badgeKey === "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || day(award.awardedAt), reason: !award.secondStudentId && !award.additionalRecipients.length && !unsupportedReportText(award.description) ? award.description : undefined })),
+      linkedFamilyRecognition: familyAwards.map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || undefined, reason: !unsupportedReportText(award.description) ? award.description : undefined })),
       sunnah: { recordedDays: sunnah.length ? new Set(sunnah.map(row => row.submissionDay)).size : undefined, submissionCredit: points("SUNNAH_DAILY"), taskCredit: points("SUNNAH_TASK"), recordedPoints: totals.get("Sunnah tracker") },
-      participation: ledger.length ? { otherRecorded: "Recorded credits are summarized by category above; verified attendance and participation counts require separate record review." } : undefined,
+  
+      participation: {
+        classEvents: attendance.length ? new Set(attendance.map(row=>row.scheduleId+":"+(row.attendanceDay||day(row.lessonDate)))).size : undefined,
+        communityChatDays: messages.length ? new Set(messages.map(row=>day(row.createdAt))).size : undefined,
+      },
       fardh: prayers.length ? { recordedDays: prayers.length, markedComplete: prayerBreakdown.reduce((sum, row) => sum + row.markedComplete, 0), recordedOpportunities: prayers.length * 5, prayers: prayerBreakdown, recordedPoints: totals.get("Fardh tracker") } : undefined,
     },
+    // Full matched class documents carry the authoritative curriculum text.
+    // No invented overview or unapproved planner appears in a student preview.
     roadmaps: learner.coverage.map(c => ({
       department: c.department, label: departmentLabels[c.department],
       assignedClass: c.department === "arabic" ? classLabel : undefined,
-      termOverview: c.department === "seerah" ? "Study of the Prophetic Seerah and Tarbiyah, with reflection on character, decisions and lessons from the Prophet's life."
-        : c.department === "life-skills" ? "Practical learning included first aid, navigation and cooking."
-        : badeeGroup && arabicLevel === "advanced" ? "Arabic morphology, derivatives, selected Nawawi hadith and poetry."
-        : badeeGroup && arabicLevel === "beginner" ? "Vocabulary, basic grammar, conversation, stories and Quran recitation with Tajweed."
-        : badeeGroup ? "Arabic level awaiting confirmation." : "Arabic language learning, vocabulary, grammar and Tajweed from the shared curriculum.",
-      nextTermOverview: c.department === "seerah" ? "Continue the January to June Seerah and Tarbiyah learning sequence and apply lessons in character and daily life."
-        : c.department === "life-skills" ? "Develop time management, financial literacy and communication through practical activities."
-        : badeeGroup && arabicLevel === "advanced" ? "Riyad as-Salihin, review and completion of Ajurrumiyyah, stories for listening and speaking."
-        : badeeGroup && arabicLevel === "beginner" ? "Build vocabulary, grammar, reading comprehension and spoken Arabic through monthly themes, stories and conversation."
-        : badeeGroup ? "Planner awaiting placement confirmation." : "Continue the shared Arabic curriculum with class-appropriate reading, grammar, vocabulary and practice.",
     })),
+    plannerPeriod: "January–June",
     communityPlanner: [
-      { month: "Jan–Feb", topic: "Proposed focus: Qabila teamwork, responsibility and personal routines." },
-      { month: "Mar–Apr", topic: "Proposed focus: cooperation, service and peer support." },
-      { month: "May–Jun", topic: "Proposed focus: reflection, leadership and celebrating individual progress." },
+      { month: "January–February", topic: "Qabila teamwork, responsibility and personal routines." },
+      { month: "March–April", topic: "Cooperation, service and peer support." },
+      { month: "May–June", topic: "Reflection, leadership and celebrating individual progress." },
     ],
-    reportPackNote: "Private working draft. No departmental documents have been compiled or approved for distribution.",
+    closingNote: "Keep seeking beneficial knowledge and putting your learning into practice.",
   };
   const expected = requiredReportPacks(result);
   const missing = expected.filter(key => !workspace.documents.some(doc => doc.packKey === key));
   if (missing.length) warnings.push("Missing departmental PDFs: " + missing.map(key => reportPacks.find(pack => pack.key === key)?.label ?? key).join("; "));
-  result.reportPackNote = "Private working draft. " + (expected.length && expected.every(key => workspace.documents.some(doc => doc.packKey === key)) ? "The matched departmental source PDFs follow as appendices." : "Available matched departmental PDFs follow; missing packs require review.");
+  const documentNames:Record<string,string>={"arabic-basic":"Arabic & Tajweed | Beginner report and planner","arabic-advanced":"Arabic & Tajweed | Advanced report and planner","arabic-shared-report":"Arabic & Tajweed | Learning report","arabic-shared-planner":"Arabic & Tajweed | Curriculum planner","seerah-report":"Seerah & Tarbiyah | Learning report","seerah-planner":"Seerah & Tarbiyah | Curriculum planner","life-skills":"Leadership & Life Skills | Report and planner"};
+  result.includedPackLabels = expected.filter(key => workspace.documents.some(doc=>doc.packKey===key)).map(key=>documentNames[key]);
+  if (arabic && !result.arabicPack) warnings.push("Confirm the Arabic teacher and class-level document mapping.");
+
   return result;
 }

@@ -79,7 +79,7 @@ export type CommunityReport = {
   linkedFamilyRecognition?: Recognition[];
   sunnah?: SunnahTracker;
   fardh?: FardhTracker;
-  participation?: { qabilaChatDays?: number; classEvents?: number; otherRecorded?: string };
+  participation?: { communityChatDays?: number; qabilaChatDays?: number; classEvents?: number; otherRecorded?: string };
 };
 
 /** Future compiler must retrieve approved originals from private storage,
@@ -125,6 +125,7 @@ export type StudentReportData = {
   plannerPeriod?: string;
   communityPlanner?: { month: string; topic: string }[];
   reportPackNote?: string;
+  includedPackLabels?: string[];
   closingNote?: string;
 };
 

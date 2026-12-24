@@ -18,9 +18,9 @@ export async function GET(request: Request) {
     const draft = workspace ? await buildStudentDraft(workspace, student, params.getAll("quiz").slice(0,100),params.get("arabicLevel") ?? undefined) : null;
     if (!draft) return new Response("Draft not available.", { status: 404, headers: noStore });
     const keys = requiredReportPacks(draft);
-    const stored = await db.termReportDocument.findMany({where:{campaignId:campaign,packKey:{in:keys}},select:{packKey:true,contents:true}});
+    const stored = await db.termReportDocument.findMany({where:{campaignId:campaign,packKey:{in:keys}},select:{packKey:true,contents:true,pageCount:true}});
     const documents = keys.flatMap(key => {const doc=stored.find(item=>item.packKey===key);return doc?[{contents:doc.contents,label:key}]:[]});
-    const pdf = await appendReportPacks(new Uint8Array(createStudentReportPdf(draft)),documents);
+    const pdf = await appendReportPacks(new Uint8Array(createStudentReportPdf(draft,false,stored.reduce((sum,doc)=>sum+doc.pageCount,0))),documents);
     return new Response(Buffer.from(pdf), { headers: { ...noStore, "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="GenM_Private_Report_Draft.pdf"', "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'" } });
   } catch {
     // Never log private report data, remarks or identities.
