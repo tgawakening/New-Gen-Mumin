@@ -178,10 +178,10 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
     studentProfile:{findMany:async()=>[],findUnique:async()=>({houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
     quiz:{findMany:async()=>[{id:'q',title:'Real assessment',programId:'seerah',questions:[{id:'x',points:10}],attempts:[{studentId:'fictional',teacherUserId:'teacher',submittedAt:date,autoScore:8,manualScore:null,answers:[{questionId:'x',earnedPoints:8}]}]}]},
     quizLiveSession:{findMany:async()=>[]},
-    housePointLedger:{findMany:async()=>[{sourceType:'SUNNAH_DAILY',points:5},{sourceType:'FARDH_PRAYER',points:3}]},
+    housePointLedger:{findMany:async()=>[{sourceType:'SUNNAH_DAILY',points:5},{sourceType:'FARDH_PRAYER',points:3},{sourceType:'PARENT_RECOGNITION_MUM_OF_WEEK',sourceId:'award',points:75}]},
     fardhPrayerDay:{findMany:async()=>[{fajr:true,dhuhr:true,asr:false,maghrib:false,isha:true}]},
     missionAttempt:{findMany:async()=>[{submissionDay:'2026-08-01'}]},
-    recognitionAward:{findMany:async()=>[]},parentRecognitionAward:{findMany:async()=>[]},
+    recognitionAward:{findMany:async()=>[]},parentRecognitionAward:{findMany:async(args)=>{assert.equal(args.where.OR[0].parent.students.some.studentId,"fictional");return [{id:"award",title:"Mum of the Week",awardedAt:date,evidence:"Verified family contribution",description:"Generic award"}];}},
     assignmentSubmission:{findMany:async()=>[{assignmentId:'a'},{assignmentId:'a'}]},
     attendanceRecord:{findMany:async()=>[{scheduleId:'class',attendanceDay:'2026-08-01',lessonDate:date},{scheduleId:'class',attendanceDay:'2026-08-01',lessonDate:date}]}, communityMessage:{findMany:async()=>[{createdAt:date},{createdAt:date}]},
   };
@@ -204,7 +204,9 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(report.assessments[0].obtainedMarks,8);
   assert.equal(report.assessments[0].maximumMarks,10);
   assert.equal(report.homeworkSubmittedCount,1);
-  assert.equal(report.community.netPoints,8);
+  assert.equal(report.community.netPoints,83);
+  assert.equal(report.community.linkedFamilyRecognition[0].reason,"Verified family contribution");
+  assert.match(report.community.linkedFamilyRecognition[0].childPointsNote,/75 family recognition points/);
   assert.equal(report.community.fardh.markedComplete,3);
   assert.equal(report.community.participation.classEvents,1);
   assert.equal(report.community.participation.communityChatDays,1);
