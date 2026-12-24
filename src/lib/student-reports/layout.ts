@@ -1,4 +1,4 @@
-import { reportFontMetrics } from "./font-metrics";
+import { fontFor, printableText, textMetrics, type ReportFont } from "./report-text";
 import { recordedRatio, supportedHomeworkPercentage, validPercentage, type DepartmentAssessment, type StudentReportData, type TeacherEvaluation, type Recognition } from "./model";
 
 export const A4 = { width: 595.276, height: 841.89 };
@@ -9,7 +9,7 @@ export const palette = {
   yellow: "#f5d878", gold: "#bb8d2a", track: "#e9e6d8",
   contribution: ["#bb8d2a", "#4e7774", "#8ab0a8", "#d7b56c"],
 };
-export type Font = "regular" | "bold" | "display";
+export type Font = ReportFont;
 export type DrawCommand =
   | { type: "text"; x: number; y: number; text: string; size: number; font: Font; color: string }
   | { type: "rect"; x: number; y: number; width: number; height: number; fill: string; stroke?: string; radius?: number }
@@ -24,8 +24,8 @@ const percent = (value: number) => fmt.format(value) + "%";
 const present = (value?: string) => value?.trim() || "Not recorded";
 
 export function measureText(text: string, size: number, font: Font = "regular") {
-  const metrics = reportFontMetrics[font];
-  return Array.from(text).reduce((sum, character) => sum + (metrics.widths[character.codePointAt(0)!] ?? metrics.units), 0) * size / metrics.units;
+  const metrics = textMetrics(fontFor(text,font));
+  return Array.from(printableText(text)).reduce((sum, character) => sum + (metrics.widths[character.codePointAt(0)!] ?? metrics.units), 0) * size / metrics.units * (/[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufeff]/u.test(text) ? 1.12 : 1);
 }
 
 /** The report uses explicit lines; both layout and PDF use the same embedded fonts.
@@ -56,7 +56,7 @@ class Paint {
   text(text: string, x: number, y: number, size = 8.6, font: Font = "regular", color: string = palette.ink, align: "left" | "right" | "center" = "left") {
     if (!text) return;
     const dx = align === "right" ? measureText(text, size, font) : align === "center" ? measureText(text, size, font) / 2 : 0;
-    this.commands.push({ type: "text", x: x - dx, y, text, size, font, color });
+    this.commands.push({ type: "text", x: x - dx, y, text, size, font: fontFor(text,font), color });
   }
   lines(lines: string[], x: number, y: number, size = 8.6, font: Font = "regular", color: string = palette.ink, leading = size * 1.36) {
     lines.forEach((line, index) => this.text(line, x, y + index * leading, size, font, color));
@@ -72,7 +72,7 @@ class Paint {
 const headings = {
   academic: { kicker: "INDIVIDUAL PROGRESS", title: "Six-Month Student Report", subtitle: "Academic progress, character development and practical learning" },
   community: { kicker: "CHARACTER & COMMUNITY", title: "Growth beyond the classroom", subtitle: "Recorded contributions, recognition and private habit-tracking. No worship or character grade." },
-  roadmap: { kicker: "DEPARTMENTAL ROADMAP", title: "Learning journey & next term", subtitle: "Departmental curriculum summary for families • Full approved class documents accompany the final report." },
+  roadmap: { kicker: "DEPARTMENTAL ROADMAP", title: "Learning journey & next term", subtitle: "Class learning and the next steps for the academic journey." },
 };
 
 class PageFlow {
@@ -137,8 +137,20 @@ class PageFlow {
     this.add(p.block(30), gap);
   }
 
-  finish() {
-    const count = this.pages.length;
+  // Avoid a largely empty continuation page followed by another forced
+  // section break. Keep the original full page header on new sheets.
+  liveSection(section: "community"|"roadmap", minSpace: number) {
+    if (BOTTOM-this.y<minSpace) { this.start(section); return; }
+    this.section=section;
+    const p=new Paint(),h=headings[section];
+    p.line(M,0,W);
+    p.text(h.kicker,M,17,8,"bold",palette.gold);
+    p.text(h.title,M,39,20,"display",palette.teal);
+    this.add(p.block(51),12);
+  }
+
+  finish(appendedPageCount = 0) {
+    const count = this.pages.length + appendedPageCount;
     this.pages.forEach((page, index) => {
       const p = new Paint();
       p.line(M, 799, W);
@@ -161,7 +173,10 @@ function table(flow: PageFlow, headers: string[], widths: number[], rows: { cell
   let x = M;
   headLines.forEach((lines, i) => { h.lines(lines, x + padding, 13.8, 7.8, "bold", palette.white, 10.6); x += widths[i]; });
   const header = h.block(headerHeight);
-  flow.ensure(headerHeight + 35);
+  const first=rows[0];
+  const firstLines=first ? Math.max(...first.cells.map((cell,i)=>wrapText(cell,widths[i]-padding*2,size,i===0?"bold":"regular").length)) : 1;
+  const firstHeight=Math.max(first?.minHeight??33,12+Math.min(firstLines,26)*leading);
+  flow.ensure(headerHeight + firstHeight);
   flow.add(header);
   rows.forEach((row, index) => {
     const cells = row.cells.map((cell, i) => wrapText(cell, widths[i] - padding * 2, size, i === 0 ? "bold" : "regular"));
@@ -223,7 +238,11 @@ function homeworkText(evaluation: TeacherEvaluation) {
 
 function academicPage(flow: PageFlow, data: StudentReportData) {
   flow.start("academic");
-  const fields = [
+  const fields = data.mode === "student" ? [
+    ["STUDENT", data.student.name],
+    ["PROGRAMMES", data.roadmaps.map(section => section.label).join("\n")],
+    ["REPORTING PERIOD", data.term.reportingPeriod],
+  ] : [
     ["STUDENT", present(data.student.name)],
     [data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? "PROGRAMMES" : "ARABIC CLASS", data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? data.roadmaps.map(section => section.label).join(", ") : present(data.student.assignedArabicClass)],
     ["REPORTING PERIOD", present(data.term.reportingPeriod)],
@@ -243,15 +262,23 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     flow.add(p.block(height), off ? 7 : 0);
   }
 
-  if (data.draftWarnings?.length) {
-    flow.heading("Preparation checks", "Private admin draft", 8);
-    for (const warning of data.draftWarnings) paragraph(flow, warning, 8.5, palette.teal, 2);
+  // Preparation checks belong to the authenticated admin page, never the report.
+  if (data.mode === "student" && data.student.assignedArabicClass) {
+    labelledText(flow, "Arabic class", data.student.assignedArabicClass, { size: 8.6, gap: 5, minHeight: 17 });
   }
-  flow.heading("Academic assessment", "Marks and assessment basis", 13);
-  const assessments: DepartmentAssessment[] = data.assessments.length ? data.assessments : [{ department: "unrecorded", label: "Not recorded" }];
-  table(flow, ["Department", "Assessment result", "Evidence"], [151, 141, W - 292], assessments.map((item, i) => ({
-    cells: [item.label, assessmentText(item), present(item.evidence)], minHeight: i === assessments.length - 1 ? 35 : 33,
-  })));
+  const assessments: DepartmentAssessment[] = data.mode === "student"
+    ? data.assessments.filter(item => !data.enrolledDepartments || data.enrolledDepartments.includes(item.department))
+    : data.assessments.length ? data.assessments : [{ department: "unrecorded", label: "Not recorded" }];
+  if (assessments.length) {
+    flow.heading("Academic assessment", "Verified recorded results", 9);
+    table(flow, ["Department", "Result", "Assessment"], [135, 120, W - 255], assessments.map(item => ({
+      cells: [item.label, data.mode === "student" && !recordedRatio(item.obtainedMarks,item.maximumMarks) && !validPercentage(item.percentage) && !item.qualitativeResult ? "No assessment recorded" : assessmentText(item), data.mode === "student" && !recordedRatio(item.obtainedMarks,item.maximumMarks) && !validPercentage(item.percentage) && !item.qualitativeResult ? "" : item.evidence ?? ""], minHeight: 27,
+    })));
+  }
+  if (data.mode === "student") {
+    liveTeacherReviews(flow, data);
+    return;
+  }
 
   flow.heading("Teacher evaluation", "Actual questionnaire response options", 12);
   const evaluations: TeacherEvaluation[] = data.evaluations.length ? data.evaluations : [{ department: "unrecorded", departmentLabel: "No submitted evaluation" }];
@@ -295,8 +322,77 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
   paragraph(flow, "Progress is based on academic evidence and observed behaviour, not a combined rank.", 8, palette.muted, 2);
 }
 
+/** Live report: show only submitted evaluations. A compact comparison is followed
+ * by balanced remark cards. Long remarks flow onto continuation pages intact. */
+function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
+  const evaluations = data.evaluations.filter(e => !data.enrolledDepartments || data.enrolledDepartments.includes(e.department));
+  if (evaluations.length) {
+    flow.heading("Teacher evaluations", "", 10);
+    for (let i = 0; i < evaluations.length; i += 3) {
+      const entries = evaluations.slice(i, i + 3);
+      const rows = [
+        ["Character & Adab", ...entries.map(e => e.character ?? "")],
+        ["Personal Development", ...entries.map(e => e.development ?? "")],
+        ["Qabila & Community", ...entries.map(e => e.community ?? "")],
+        ["Homework Assessment", ...entries.map(e => e.homework ?? "")],
+        ["Homework %", ...entries.map(e => supportedHomeworkPercentage(e) === undefined ? "" : homeworkText(e))],
+      ].filter(row => row.slice(1).some(Boolean));
+      if (rows.length) table(flow, ["Area", ...entries.map(e => e.departmentLabel + (e.teacherName ? "\n" + e.teacherName : ""))],
+        [116, ...entries.map(() => (W - 116) / entries.length)], rows.map(cells => ({ cells, minHeight: 25 })));
+    }
+    const remarks = evaluations.filter(e => e.remarks?.trim());
+    if (remarks.length) {
+      flow.ensure(102);
+      flow.heading("Teacher remarks & next steps", "", 10);
+      const size = 9, leading = 12.2, gap = 8, half = (W-gap)/2;
+      const label = (e: TeacherEvaluation, continued = false) => e.departmentLabel + (continued ? " • Continued" : "");
+      function card(p: Paint, e: TeacherEvaluation, x: number, width: number, lines: string[], height: number, continued = false) {
+        const title = wrapText(label(e, continued), width-24, 10, "bold");
+        const author = wrapText(e.teacherName ?? "", width-24, 8, "bold");
+        p.rect(x, 0, width, height, palette.white, palette.border, 5);
+        p.rect(x, 0, 3, height, palette.gold);
+        p.lines(title, x+12, 15, 10, "bold", palette.teal, 12);
+        p.lines(author, x+12, 15+title.length*12, 8, "bold", palette.muted, 10);
+        p.lines(lines, x+12, 21+title.length*12+author.length*10, size, "regular", palette.ink, leading);
+      }
+      const header = (e: TeacherEvaluation, width: number, continued = false) => 28 + wrapText(label(e, continued), width-24, 10, "bold").length*12 + wrapText(e.teacherName ?? "", width-24, 8, "bold").length*10;
+      // Pair shorter reviews regardless of which teacher wrote the long review.
+      // Maintain department order for the matrix, and label each card explicitly.
+      const short = remarks.filter(e => wrapText(e.remarks!, half-24, size).length <= 9);
+      const used = new Set<TeacherEvaluation>();
+      for (let i=0; i+1<short.length; i+=2) {
+        const entries=short.slice(i,i+2), lines=entries.map(e=>wrapText(e.remarks!,half-24,size));
+        const height=Math.max(...entries.map((e,j)=>header(e,half)+lines[j].length*leading));
+        const p=new Paint();
+        entries.forEach((e,j)=>{card(p,e,M+j*(half+gap),half,lines[j],height);used.add(e);});
+        flow.add(p.block(height),5);
+      }
+      for (const e of remarks.filter(item=>!used.has(item))) {
+        const lines=wrapText(e.remarks!,W-24,size);
+        let offset=0;
+        while (offset<lines.length) {
+          const top=header(e,W,offset>0);
+          // Do not force a long card to the next page if a meaningful part fits.
+          if (BOTTOM-flow.y < top+4*leading+5) flow.start("academic",true);
+          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-5)/leading));
+          const chunk=lines.slice(offset,offset+capacity);
+          const height=top+chunk.length*leading, p=new Paint();
+          card(p,e,M,W,chunk,height,offset>0);
+          flow.add(p.block(height),5);
+          offset+=chunk.length;
+        }
+      }
+    }
+  }
+  const homework=recordedRatio(data.homework?.submitted,data.homework?.assigned);
+  if (homework || data.homeworkSubmittedCount !== undefined) {
+    flow.heading("Recorded homework", "", 10);
+    paragraph(flow, homework ? `${number(homework.numerator)} / ${number(homework.denominator)} recorded assignments submitted${homework.percentage !== undefined ? ` (${percent(homework.percentage)})` : ""}.` : `${number(data.homeworkSubmittedCount)} distinct submitted assignments recorded.`,9,palette.teal,0,"bold");
+  } else paragraph(flow,"No homework submission activity recorded.",8,palette.muted,8);
+}
+
 function metricCards(flow: PageFlow, metrics: { label: string; value: string; note: string }[]) {
-  const cardWidth = (W - 18) / 3;
+  const cardWidth = (W - 9 * (metrics.length-1)) / metrics.length;
   const notes = metrics.map(m => wrapText(m.note, cardWidth - 22, 7.7));
   const values = metrics.map(m => wrapText(m.value, cardWidth - 22, m.value === "Not recorded" ? 12 : 23, "bold"));
   const height = Math.max(77, ...notes.map((lines, i) => 47 + (values[i].length - 1) * 28 + lines.length * 10.6 + 8));
@@ -321,7 +417,7 @@ function contributionBreakdown(flow: PageFlow, community: NonNullable<StudentRep
     rows.forEach((row, i) => { const width = W * row.points / total; if (width > 0) p.rect(x, 0, width, 9, palette.contribution[i % palette.contribution.length]); x += width; });
     flow.add(p.block(9));
   } else {
-    paragraph(flow, "Recorded net credits shown below. A proportional bar is not available for unreconciled or negative totals.", 7.7);
+    // Signed categories remain visible without a misleading proportional bar.
   }
   for (let i = 0; i < rows.length; i += 2) {
     const p = new Paint(), colW = W / 2, entries = rows.slice(i, i + 2);
@@ -445,6 +541,72 @@ function communityPage(flow: PageFlow, data: StudentReportData) {
   paragraph(flow,"Tracker data is self/family-reported. Missing entries do not mean a missed prayer or lack of effort. Participation counts reflect available portal records only.",7.7,palette.muted,0);
 }
 
+function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
+  const c=data.community;
+  if (!c) {paragraph(flow,"No community or tracker activity recorded.",8,palette.muted,8);return;}
+  const s=c.sunnah, f=c.fardh;
+  const hasS=!!s && [s.recordedDays,s.markedComplete,s.recordedPoints,s.submissionCredit,s.taskCredit].some(n=>n!==undefined);
+  const hasF=!!f && [f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined);
+  const hasParticipation = c.participation && [c.participation.qabilaChatDays,c.participation.communityChatDays,c.participation.classEvents,c.participation.otherRecorded].some(v=>v!==undefined);
+  if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {paragraph(flow,"No community or tracker activity recorded.",8,palette.muted,8);return;}
+  flow.liveSection("community",290);
+  if (c.qabilaName || c.role) {
+    const p=new Paint(), name=wrapText(c.qabilaName??"", W-24,13,"bold");
+    const roles=wrapText(c.role ? "Current recorded role: "+c.role : "",W-24,9);
+    const height=25+name.length*17+(c.role?roles.length*12:0);
+    p.rect(M,0,W,height,palette.paleTeal,palette.border,6);
+    p.text("QABILA",M+12,15,8,"bold",palette.muted);
+    p.lines(name,M+12,31,13,"bold",palette.teal,17);
+    if (c.role) p.lines(roles,M+12,31+name.length*17,9,"regular",palette.ink,12);
+    flow.add(p.block(height));
+  } else paragraph(flow,"No Qabila membership recorded.",8,palette.muted);
+  const metrics: {label:string;value:string;note:string}[]=[];
+  if(c.netPoints!==undefined) metrics.push({label:"QABILA CREDITS",value:number(c.netPoints),note:"Net recorded term points"});
+  if(c.badges?.length) metrics.push({label:"CHARACTER BADGES",value:number(c.badges.length),note:"Earned badges"});
+  if(c.weeklyRecognition?.length) metrics.push({label:"WEEKLY RECOGNITION",value:number(c.weeklyRecognition.reduce((total,a)=>total+(a.count??1),0)),note:"Recorded awards"});
+  if(metrics.length) metricCards(flow,metrics);
+  if(c.contributions?.length) contributionBreakdown(flow,c);
+  else paragraph(flow,"No Qabila contribution activity recorded.",8,palette.muted,6);
+  if(hasS||hasF) {
+    flow.ensure(157);
+    flow.heading("Habit tracker records","Submitted entries only",12);
+    const rows:{cells:string[];minHeight?:number}[]=[];
+    const tracker=(title:string,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
+      const details:string[]=[];
+      if(t.recordedDays!==undefined)details.push(number(t.recordedDays)+" days recorded");
+      const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
+      if(ratio)details.push(number(ratio.numerator)+" / "+number(ratio.denominator)+" marked complete on recorded entries");
+      if(t.recordedPoints!==undefined)details.push(number(t.recordedPoints)+" recorded points");
+      if("submissionCredit" in t && t.submissionCredit!==undefined)details.push("Submission credit: "+number(t.submissionCredit));
+      if("taskCredit" in t && t.taskCredit!==undefined)details.push("Task credit: "+number(t.taskCredit));
+      if("prayers" in t && t.prayers?.length) details.push(t.prayers.map(p=>p.prayer+" "+number(p.markedComplete)+"/"+number(p.recorded)).join(" • "));
+      if(details.length)rows.push({cells:[title,details.join("\n")],minHeight:33});
+    };
+    if(hasS)tracker("Sunnah tracker",s!);
+    if(hasF)tracker("Fardh tracker",f!);
+    if(rows.length)table(flow,["Tracker","Recorded activity"],[124,W-124],rows);
+    paragraph(flow,"Tracker records are self/family-reported. Missing entries do not mean a missed prayer or lack of effort.",8,palette.muted,4);
+  }
+  const missingTrackers=[!hasS?"Sunnah tracker":"",!hasF?"Fardh tracker":""].filter(Boolean);
+  if(missingTrackers.length)paragraph(flow,"No activity recorded: "+missingTrackers.join(", ")+".",8,palette.muted,6);
+  if(c.badges?.length||c.weeklyRecognition?.length||c.linkedFamilyRecognition?.length) {
+    flow.heading("Recognition","Recorded awards",12);
+    if(c.badges?.length) {
+      const titles=[...new Set(c.badges.map(b=>b.title))];
+      paragraph(flow,titles.join("  •  "),9,palette.teal,0,"bold");
+      for(const b of c.badges)if(b.reason)labelledText(flow,b.title,b.reason,{labelWidth:124,size:8.7});
+    }
+    for(const award of c.weeklyRecognition??[])labelledText(flow,award.title,recognitionDescription(award),{labelWidth:124,size:8.7,gap:4});
+    for(const award of c.linkedFamilyRecognition??[])labelledText(flow,award.title,recognitionDescription(award,true),{labelWidth:124,size:8.7,gap:4});
+  }
+  const missingAwards=[!c.badges?.length?"character badges":"",!c.weeklyRecognition?.length?"weekly recognition":"",!c.linkedFamilyRecognition?.length?"linked Mum of the Week":""].filter(Boolean);
+  if(missingAwards.length)paragraph(flow,"No record: "+missingAwards.join(", ")+".",8,palette.muted,6);
+  if(hasParticipation) {
+    const p=c.participation!;
+    labelledText(flow,"Participation",[p.qabilaChatDays!==undefined?number(p.qabilaChatDays)+" active Qabila chat days":"",p.classEvents!==undefined?number(p.classEvents)+" confirmed class participation sessions":"",p.communityChatDays!==undefined?number(p.communityChatDays)+" active community chat days":"",p.otherRecorded].filter(Boolean).join(" • "),{labelWidth:96,size:8.6,gap:6});
+  } else paragraph(flow,"No class or community participation activity recorded.",8,palette.muted,6);
+}
+
 function roadmapCard(flow: PageFlow, label: string, term: string, next: string, currentLabel: string, gap = 9) {
   const columnW = (W-24-10)/2;
   const termLines = wrapText(present(term),columnW,8.6), nextLines = wrapText(present(next),columnW,8.6);
@@ -497,10 +659,46 @@ function roadmapPage(flow: PageFlow,data: StudentReportData) {
   paragraph(flow,data.closingNote ?? "Keep seeking beneficial knowledge and putting your learning into practice.",9.4,palette.ink,0);
 }
 
-export function layoutStudentReport(data: StudentReportData): ReportPage[] {
+function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
+  const roadmaps = data.roadmaps.filter(r=>r.termOverview || r.nextTermOverview);
+  const packLabels=data.includedPackLabels??[];
+  const planner=data.communityPlanner??[];
+  if(!roadmaps.length&&!packLabels.length&&!planner.length)return;
+  flow.liveSection("roadmap",225);
+  if(roadmaps.length) {
+    flow.heading("Departmental learning","");
+    for(const item of roadmaps) {
+      flow.heading(item.label,"",6);
+      if(item.termOverview)labelledText(flow,"This term",item.termOverview,{labelWidth:96,size:9});
+      if(item.nextTermOverview)labelledText(flow,"Next term",item.nextTermOverview,{labelWidth:96,size:9});
+    }
+  }
+  if(packLabels.length) {
+    flow.heading("Departmental documents","",10);
+    for(const label of packLabels) { const p=new Paint(); const lines=wrapText(label,W-25,9);p.rect(M,3,7,7,palette.gold);p.lines(lines,M+16,10,9,"regular",palette.ink,12);flow.add(p.block(lines.length*12+7)); }
+  }
+  if(planner.length) {
+    flow.heading("Community Building • planned focus",data.plannerPeriod??"",10);
+    const cw=(W-16)/3;
+    for(let i=0;i<planner.length;i+=3) {
+      const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,9));
+      const height=Math.max(...lines.map(l=>l.length*13+40)), p=new Paint();
+      entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.text(item.month,x+11,17,8.2,"bold",palette.teal);p.lines(lines[j],x+11,34,9,"regular",palette.ink,13);});
+      flow.add(p.block(height),5);
+    }
+  }
+  if(data.closingNote)paragraph(flow,data.closingNote,9,palette.teal,12);
+}
+
+export function layoutStudentReport(data: StudentReportData, appendedPageCount = 0): ReportPage[] {
   const flow = new PageFlow(data);
   academicPage(flow,data);
-  communityPage(flow,data);
-  roadmapPage(flow,data);
-  return flow.finish();
+  if(data.mode==="student") {
+    liveCommunityPage(flow,data);
+    liveRoadmapPage(flow,data);
+  } else {
+    communityPage(flow,data);
+    roadmapPage(flow,data);
+  }
+  return flow.finish(appendedPageCount);
 }
