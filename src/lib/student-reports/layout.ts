@@ -405,21 +405,22 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
         // line between paragraphs in longer comments.
         const long = e.remarks!.length > 450;
         const size = flow.comfortable ? (long?9.2:9.6) : (long?8.6:9);
-        const leading = flow.comfortable ? (long?12.6:13.2) : (long?11.4:11.9);
-        const style=departmentStyle(e.department), gap=flow.comfortable?7:3, pad=flow.comfortable?13:11;
+        const leading = flow.comfortable ? (long?13.2:13.6) : (long?11.4:11.9);
+        const style=departmentStyle(e.department), gap=flow.comfortable?13:8, pad=flow.comfortable?15:11;
         const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
         let offset=0;
         while(offset<lines.length) {
           const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-2,flow.comfortable?10:9.2,"bold");
-          const top=(flow.comfortable?18:14)+title.length*11.7;
+          const top=(flow.comfortable?23:14)+title.length*11.7;
+          const bottom=flow.comfortable?7:0;
           const minimum=Math.min(3,lines.length-offset);
-          if(BOTTOM-flow.y<top+minimum*leading+gap+4)flow.start("academic",true);
-          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-4)/leading));
-          const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading;
+          if(BOTTOM-flow.y<top+minimum*leading+gap+bottom+4)flow.start("academic",true);
+          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading));
+          const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading+bottom;
           const p=new Paint();
           p.rect(M,0,W,height,style.background,palette.border,5);
           p.rect(M,0,3,height,style.accent);
-          p.lines(title,M+pad,flow.comfortable?15:12,flow.comfortable?10:9.2,"bold",style.accent,11.7);
+          p.lines(title,M+pad,flow.comfortable?17:12,flow.comfortable?10:9.2,"bold",style.accent,11.7);
           p.lines(chunk,M+pad,top-1,size,"regular",palette.ink,leading);
           flow.add(p.block(height),gap);
           offset+=chunk.length;

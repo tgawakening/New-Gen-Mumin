@@ -25,6 +25,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
           ["Excluded from drafts", workspace.settingsLearners.filter(student => student.excluded).length],
         ].map(([label, value]) => <div key={label} className="rounded-xl border bg-slate-50 p-3"><div className="text-2xl font-bold">{value}</div><div className="text-sm">{label}</div></div>)}
       </div>
+      <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/faculty-review?"+new URLSearchParams({campaign:workspace.campaign.id})}>Faculty review &amp; approval</Link>
       <Link prefetch={false} className={button} href={path+"/data-gaps?"+new URLSearchParams({campaign:workspace.campaign.id})}>Review missing records by learner</Link>
       {workspace.excluded.length > 0 && <p className="text-sm">Excluded inactive or test-labelled profiles from the current preparation list: {workspace.excluded.length}. No records deleted.</p>}
       <form action={saveReportPreparation} className="space-y-3">
