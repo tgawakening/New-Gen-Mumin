@@ -246,7 +246,8 @@ test('live student reports preserve missing evidence without internal preparatio
   data.draftWarnings=['PRIVATE ADMIN CHECK'];data.reportPackNote='PRIVATE PACK WARNING';
   delete data.community;delete data.homework;delete data.communityPlanner;
   const pages=layoutStudentReport(data,3),text=body(pages);
-  for(const value of ['No assessment recorded','No homework submission activity recorded','No community or tracker activity recorded'])assert.ok(text.includes(value),value);
+  assert.ok(text.includes('No verified academic assessment recorded'));
+  for(const value of ['No homework submission activity recorded','No community or tracker activity recorded','No activity recorded:','No record:'])assert.ok(!text.includes(value),value);
   for(const value of ['INTERNAL ISSUE','PRIVATE ADMIN CHECK','PRIVATE PACK WARNING','ARABIC CLASS','0%'])assert.ok(!text.includes(value),value);
   assert.ok(text.includes('1 / '+(pages.length+3)));
 });
@@ -264,4 +265,60 @@ test('three-department student preview handles long and short teacher remarks an
   const pages=layoutStudentReport(data),text=body(pages);assert.ok(text.includes('LONG_END'));assert.ok(text.includes('Short teacher review 0'));assert.ok(text.includes('Short teacher review 2'));assert.ok(!text.includes('INTERNAL'));checkGeometry(pages);
   const firstRemarks=pages.find(p=>p.commands.some(c=>c.type==='text'&&c.text==='Teacher remarks & next steps'));
   assert.ok(firstRemarks.commands.some(c=>c.type==='text'&&c.text.includes('Short teacher review')),'heading stays with its first cards');
+});
+
+const packModule=load('src/lib/student-reports/packs.ts');
+const reviewedFiles=[
+  {packKey:'arabic-basic',fileName:'basic.pdf',pageCount:5,sha256:'8fc51f55572a8e1a1376489e8601308a5417667d8070cf8ee947048cd561549e'},
+  {packKey:'arabic-advanced',fileName:'advanced.pdf',pageCount:4,sha256:'c99f505f50e3f8f43b773886e6af71064a3e4ef9b626629fe27b4c4d87189ac2'},
+  {packKey:'arabic-shared-report',fileName:'shared-report.pdf',pageCount:4,sha256:'a4273024fff21c93cfc9112a59d00a7a133fa8fa381facca266e882ce818c6a3'},
+  {packKey:'arabic-shared-planner',fileName:'shared-planner.pdf',pageCount:1,sha256:'8df9ab8ebe34a87065b5baf87cd7e02b7ab72b5fde513df3327c493a08c59043'},
+  {packKey:'seerah-report',fileName:'seerah-report.pdf',pageCount:3,sha256:'3ae3761e2e2be1e3c46bad59d8f2037655e5e6d2baadd833034e5808918640f9'},
+  {packKey:'seerah-planner',fileName:'seerah-planner.pdf',pageCount:3,sha256:'79a0e0f7bba2d839a51bc095922e6679fbc76292abb9ec2e0d45e64601f4a4d3'},
+  {packKey:'life-skills',fileName:'life-skills.pdf',pageCount:4,sha256:'6b8bc024f254ed9cc679f86574c56b909c2ef17256a7c492b48340ba2f2e030a'},
+];
+test('separate files cover every reviewed page and never include unrelated classes',()=>{
+  const shared={enrolledDepartments:['arabic','seerah','life-skills'],arabicPack:'shared'};
+  const files=packModule.reportPrintFiles(shared,reviewedFiles);
+  assert.equal(files.length,6);
+  assert.equal(files.reduce((n,f)=>n+f.lastPage-f.firstPage+1,0),15);
+  assert.ok(!files.some(f=>['arabic-basic','arabic-advanced'].includes(f.packKey)));
+  assert.deepEqual(Array.from(files.filter(f=>f.packKey==='life-skills').map(f=>[f.kind,f.firstPage,f.lastPage])),[['report',1,1],['planner',2,4]]);
+  const advanced=packModule.reportPrintFiles({enrolledDepartments:['arabic'],arabicLevelSelectionAllowed:true,arabicLevel:'advanced'},reviewedFiles);
+  assert.deepEqual(Array.from(advanced.map(f=>[f.kind,f.firstPage,f.lastPage])),[['report',1,3],['planner',4,4]]);
+  const beginner=packModule.reportPrintFiles({enrolledDepartments:['arabic'],arabicLevelSelectionAllowed:true,arabicLevel:'beginner'},reviewedFiles);
+  assert.deepEqual(Array.from(beginner.map(f=>[f.kind,f.firstPage,f.lastPage])),[['report',1,4],['planner',5,5]]);
+  const seerah=packModule.reportPrintFiles({enrolledDepartments:['seerah']},reviewedFiles);
+  assert.equal(seerah.length,2);assert.ok(seerah.every(f=>f.theme==='seerah'));
+  const replaced=packModule.reportPrintFiles({enrolledDepartments:['life-skills']},[{...reviewedFiles[6],sha256:'changed',pageCount:5}]);
+  assert.equal(replaced[0].kind,'combined');assert.equal(replaced[0].lastPage,5);
+});
+test('curriculum overview only uses reviewed matching originals; replacements do not retain stale summaries',()=>{
+  const draft={enrolledDepartments:['arabic','life-skills'],arabicPack:'shared',roadmaps:[{department:'arabic',label:'Arabic'},{department:'life-skills',label:'Life Skills'}]};
+  const rows=packModule.verifiedDepartmentOverviews(draft,reviewedFiles);
+  assert.match(rows[0].termOverview,/Books 1 and 2/);assert.match(rows[0].nextTermOverview,/Books 3 and 4/);
+  assert.match(rows[1].termOverview,/First aid/);assert.match(rows[1].nextTermOverview,/Time and money/);
+  const changed=reviewedFiles.map(f=>f.packKey==='arabic-shared-planner'?{...f,sha256:'new'}:f);
+  assert.equal(packModule.verifiedDepartmentOverviews(draft,changed)[0].nextTermOverview,undefined);
+  assert.deepEqual(Array.from(packModule.unreviewedReportDocuments(draft,changed)),['shared-planner.pdf']);
+});
+test('separate document renderer preserves source pages, uses file pagination and accommodates landscape',async()=>{
+  const {PDFDocument}=await import('pdf-lib'), {createDepartmentPrintPdf}=await import('../src/lib/student-reports/append-packs.ts');
+  const source=await PDFDocument.create();source.addPage([612,792]).drawText('Full report');source.addPage([792,612]).drawText('Complete planner page');
+  const out=await PDFDocument.load(await createDepartmentPrintPdf(await source.save(),{key:'x:planner',packKey:'x',label:'Seerah / Planner',kind:'planner',theme:'seerah',firstPage:2,lastPage:2,sha256:'x'}));
+  assert.equal(out.getPageCount(),1);assert.ok(Math.abs(out.getPage(0).getWidth()-841.89)<.01);assert.ok(Math.abs(out.getPage(0).getHeight()-595.28)<.01);
+  await assert.rejects(createDepartmentPrintPdf(await source.save(),{key:'x',label:'x',theme:'arabic',firstPage:2,lastPage:3}),/Invalid document page range/);
+});
+test('typical three-programme individual report keeps real overviews and omits empty statistics',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;d.enrolledDepartments=['arabic','seerah','life-skills'];d.arabicPack='shared';
+  d.assessments=[d.assessments[0],{department:'seerah',label:'Seerah'},{department:'life-skills',label:'Leadership'}];
+  d.roadmaps=packModule.verifiedDepartmentOverviews(d,reviewedFiles);
+  d.evaluations[1].remarks='Thoughtful, encouraging and actively involved in the classroom. Continue practising and reflect on feedback. '.repeat(5);
+  d.includedPackLabels=packModule.reportPrintFiles(d,reviewedFiles).map(f=>f.label);
+  d.communityPlanner=d.communityPlanner.slice(0,3);
+  delete d.homework;delete d.community.linkedFamilyRecognition;
+  const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
+  assert.equal(pages.length,3);
+  for(const phrase of ['Books 3 and 4','24 planned sessions','First aid and emergency response','separate programme documents']) assert.ok(text.includes(phrase),phrase);
+  for(const phrase of ['No record:','No homework submission activity recorded','No assessment recorded','linked Mum of the Week']) assert.ok(!text.includes(phrase),phrase);
 });

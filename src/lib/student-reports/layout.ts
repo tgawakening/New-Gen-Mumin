@@ -103,11 +103,12 @@ class PageFlow {
     }
     p.line(M, 72, W);
     p.text(h.kicker + (continued ? " • CONTINUED" : ""), M, 91, 8, "bold", palette.gold);
-    p.text(h.title, M, 124, 25, "display");
+    const compact = this.data.mode === "student";
+    p.text(h.title, M, compact ? 115 : 124, 25, "display");
     const subtitle = h.subtitle + (section === "academic" && this.data.mode === "demonstration" ? " | Illustrative data only" : "");
     const sublines = wrapText(subtitle, W, 9.2);
-    p.lines(sublines, M, 146.2, 9.2, "regular", palette.muted, 12.5);
-    this.y = 160 + (sublines.length - 1) * 12.5;
+    p.lines(sublines, M, compact ? 135 : 146.2, 9.2, "regular", palette.muted, 12.5);
+    this.y = (compact ? 149 : 160) + (sublines.length - 1) * 12.5;
     this.pages.push({ section, commands: p.commands });
   }
 
@@ -267,7 +268,7 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     labelledText(flow, "Arabic class", data.student.assignedArabicClass, { size: 8.6, gap: 5, minHeight: 17 });
   }
   const assessments: DepartmentAssessment[] = data.mode === "student"
-    ? data.assessments.filter(item => !data.enrolledDepartments || data.enrolledDepartments.includes(item.department))
+    ? data.assessments.filter(item => (!data.enrolledDepartments || data.enrolledDepartments.includes(item.department)) && (recordedRatio(item.obtainedMarks,item.maximumMarks)?.denominator || validPercentage(item.percentage) || item.qualitativeResult))
     : data.assessments.length ? data.assessments : [{ department: "unrecorded", label: "Not recorded" }];
   if (assessments.length) {
     flow.heading("Academic assessment", "Verified recorded results", 9);
@@ -276,6 +277,7 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     })));
   }
   if (data.mode === "student") {
+    if (!assessments.length) paragraph(flow,"No verified academic assessment recorded for this term.",8.6,palette.muted,7);
     liveTeacherReviews(flow, data);
     return;
   }
@@ -338,49 +340,31 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
         ["Homework %", ...entries.map(e => supportedHomeworkPercentage(e) === undefined ? "" : homeworkText(e))],
       ].filter(row => row.slice(1).some(Boolean));
       if (rows.length) table(flow, ["Area", ...entries.map(e => e.departmentLabel + (e.teacherName ? "\n" + e.teacherName : ""))],
-        [116, ...entries.map(() => (W - 116) / entries.length)], rows.map(cells => ({ cells, minHeight: 25 })));
+        [116, ...entries.map(() => (W - 116) / entries.length)], rows.map(cells => ({ cells, minHeight: 22 })));
     }
     const remarks = evaluations.filter(e => e.remarks?.trim());
     if (remarks.length) {
-      const size = 9, leading = 12.2, gap = 8, half = (W-gap)/2;
-      const label = (e: TeacherEvaluation, continued = false) => e.departmentLabel + (continued ? " • Continued" : "");
-      function card(p: Paint, e: TeacherEvaluation, x: number, width: number, lines: string[], height: number, continued = false) {
-        const title = wrapText(label(e, continued), width-24, 10, "bold");
-        const author = wrapText(e.teacherName ?? "", width-24, 8, "bold");
-        p.rect(x, 0, width, height, palette.white, palette.border, 5);
-        p.rect(x, 0, 3, height, palette.gold);
-        p.lines(title, x+12, 15, 10, "bold", palette.teal, 12);
-        p.lines(author, x+12, 15+title.length*12, 8, "bold", palette.muted, 10);
-        p.lines(lines, x+12, 21+title.length*12+author.length*10, size, "regular", palette.ink, leading);
-      }
-      const header = (e: TeacherEvaluation, width: number, continued = false) => 28 + wrapText(label(e, continued), width-24, 10, "bold").length*12 + wrapText(e.teacherName ?? "", width-24, 8, "bold").length*10;
-      // Pair shorter reviews regardless of which teacher wrote the long review.
-      // Maintain department order for the matrix, and label each card explicitly.
-      const short = remarks.filter(e => wrapText(e.remarks!, half-24, size).length <= 9);
-      const firstCardHeight=short.length>=2 ? Math.max(...short.slice(0,2).map(e=>header(e,half)+wrapText(e.remarks!,half-24,size).length*leading))
-        : header(remarks[0],W)+Math.min(4,wrapText(remarks[0].remarks!,W-24,size).length)*leading;
-      flow.ensure(firstCardHeight+45);
-      flow.heading("Teacher remarks & next steps", "", 10);
-      const used = new Set<TeacherEvaluation>();
-      for (let i=0; i+1<short.length; i+=2) {
-        const entries=short.slice(i,i+2), lines=entries.map(e=>wrapText(e.remarks!,half-24,size));
-        const height=Math.max(...entries.map((e,j)=>header(e,half)+lines[j].length*leading));
-        const p=new Paint();
-        entries.forEach((e,j)=>{card(p,e,M+j*(half+gap),half,lines[j],height);used.add(e);});
-        flow.add(p.block(height),5);
-      }
-      for (const e of remarks.filter(item=>!used.has(item))) {
+      // Full-width, compact feedback bands avoid wasting height beside longer
+      // remarks. Every submitted word is retained; long comments flow intact.
+      const size = 9, leading = 11.9;
+      flow.ensure(85);
+      flow.heading("Teacher remarks & next steps", "", 8);
+      for (const e of remarks) {
         const lines=wrapText(e.remarks!,W-24,size);
         let offset=0;
-        while (offset<lines.length) {
-          const top=header(e,W,offset>0);
-          // Do not force a long card to the next page if a meaningful part fits.
-          if (BOTTOM-flow.y < top+4*leading+5) flow.start("academic",true);
-          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-5)/leading));
-          const chunk=lines.slice(offset,offset+capacity);
-          const height=top+chunk.length*leading, p=new Paint();
-          card(p,e,M,W,chunk,height,offset>0);
-          flow.add(p.block(height),5);
+        while(offset<lines.length) {
+          const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-24,9.2,"bold");
+          const top=14+title.length*11.7;
+          const minimum=Math.min(3,lines.length-offset);
+          if(BOTTOM-flow.y<top+minimum*leading+4)flow.start("academic",true);
+          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-4)/leading));
+          const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading;
+          const p=new Paint();
+          p.rect(M,0,W,height,palette.offWhite,palette.border,4);
+          p.rect(M,0,3,height,palette.gold);
+          p.lines(title,M+11,12,9.2,"bold",palette.teal,11.7);
+          p.lines(chunk,M+11,top-1,size,"regular",palette.ink,leading);
+          flow.add(p.block(height),3);
           offset+=chunk.length;
         }
       }
@@ -390,7 +374,7 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
   if (homework || data.homeworkSubmittedCount !== undefined) {
     flow.heading("Recorded homework", "", 10);
     paragraph(flow, homework ? `${number(homework.numerator)} / ${number(homework.denominator)} recorded assignments submitted${homework.percentage !== undefined ? ` (${percent(homework.percentage)})` : ""}.` : `${number(data.homeworkSubmittedCount)} distinct submitted assignments recorded.`,9,palette.teal,0,"bold");
-  } else paragraph(flow,"No homework submission activity recorded.",8,palette.muted,8);
+  }
 }
 
 function metricCards(flow: PageFlow, metrics: { label: string; value: string; note: string }[]) {
@@ -545,13 +529,14 @@ function communityPage(flow: PageFlow, data: StudentReportData) {
 
 function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   const c=data.community;
-  if (!c) {paragraph(flow,"No community or tracker activity recorded.",8,palette.muted,8);return;}
+  if (!c) return;
   const s=c.sunnah, f=c.fardh;
   const hasS=!!s && [s.recordedDays,s.markedComplete,s.recordedPoints,s.submissionCredit,s.taskCredit].some(n=>n!==undefined);
   const hasF=!!f && [f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined);
   const hasParticipation = c.participation && [c.participation.qabilaChatDays,c.participation.communityChatDays,c.participation.classEvents,c.participation.otherRecorded].some(v=>v!==undefined);
-  if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {paragraph(flow,"No community or tracker activity recorded.",8,palette.muted,8);return;}
-  flow.liveSection("community",290);
+  if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {return;}
+  if(flow.pages.length===1) flow.start("community");
+  else flow.liveSection("community",175);
   if (c.qabilaName || c.role) {
     const p=new Paint(), name=wrapText(c.qabilaName??"", W-24,13,"bold");
     const roles=wrapText(c.role ? "Current recorded role: "+c.role : "",W-24,9);
@@ -561,26 +546,26 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     p.lines(name,M+12,31,13,"bold",palette.teal,17);
     if (c.role) p.lines(roles,M+12,31+name.length*17,9,"regular",palette.ink,12);
     flow.add(p.block(height));
-  } else paragraph(flow,"No Qabila membership recorded.",8,palette.muted);
+  }
   const metrics: {label:string;value:string;note:string}[]=[];
   if(c.netPoints!==undefined) metrics.push({label:"QABILA CREDITS",value:number(c.netPoints),note:"Net recorded term points"});
   if(c.badges?.length) metrics.push({label:"CHARACTER BADGES",value:number(c.badges.length),note:"Earned badges"});
   if(c.weeklyRecognition?.length) metrics.push({label:"WEEKLY RECOGNITION",value:number(c.weeklyRecognition.reduce((total,a)=>total+(a.count??1),0)),note:"Recorded awards"});
   if(metrics.length) metricCards(flow,metrics);
   if(c.contributions?.length) contributionBreakdown(flow,c);
-  else paragraph(flow,"No Qabila contribution activity recorded.",8,palette.muted,6);
+
   if(hasS||hasF) {
-    flow.ensure(157);
+    flow.ensure(83);
     flow.heading("Habit tracker records","Submitted entries only",12);
     const rows:{cells:string[];minHeight?:number}[]=[];
     const tracker=(title:string,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
       const details:string[]=[];
-      if(t.recordedDays!==undefined)details.push(number(t.recordedDays)+" days recorded");
+      const activity=[t.recordedDays!==undefined?number(t.recordedDays)+" days recorded":"",t.recordedPoints!==undefined?number(t.recordedPoints)+" recorded points":""].filter(Boolean);
+      if(activity.length)details.push(activity.join(" | "));
       const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
       if(ratio)details.push(number(ratio.numerator)+" / "+number(ratio.denominator)+" marked complete on recorded entries");
-      if(t.recordedPoints!==undefined)details.push(number(t.recordedPoints)+" recorded points");
-      if("submissionCredit" in t && t.submissionCredit!==undefined)details.push("Submission credit: "+number(t.submissionCredit));
-      if("taskCredit" in t && t.taskCredit!==undefined)details.push("Task credit: "+number(t.taskCredit));
+      const credit=["submissionCredit" in t && t.submissionCredit!==undefined?"Submission credit: "+number(t.submissionCredit):"","taskCredit" in t && t.taskCredit!==undefined?"Task credit: "+number(t.taskCredit):""].filter(Boolean);
+      if(credit.length)details.push(credit.join(" | "));
       if("prayers" in t && t.prayers?.length) details.push(t.prayers.map(p=>p.prayer+" "+number(p.markedComplete)+"/"+number(p.recorded)).join(" • "));
       if(details.length)rows.push({cells:[title,details.join("\n")],minHeight:33});
     };
@@ -589,8 +574,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     if(rows.length)table(flow,["Tracker","Recorded activity"],[124,W-124],rows);
     paragraph(flow,"Tracker records are self/family-reported. Missing entries do not mean a missed prayer or lack of effort.",8,palette.muted,4);
   }
-  const missingTrackers=[!hasS?"Sunnah tracker":"",!hasF?"Fardh tracker":""].filter(Boolean);
-  if(missingTrackers.length)paragraph(flow,"No activity recorded: "+missingTrackers.join(", ")+".",8,palette.muted,6);
+
   if(c.badges?.length||c.weeklyRecognition?.length||c.linkedFamilyRecognition?.length) {
     flow.heading("Recognition","Recorded awards",12);
     if(c.badges?.length) {
@@ -601,12 +585,11 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     for(const award of c.weeklyRecognition??[])labelledText(flow,award.title,recognitionDescription(award),{labelWidth:124,size:8.7,gap:4});
     for(const award of c.linkedFamilyRecognition??[])labelledText(flow,award.title,recognitionDescription(award,true),{labelWidth:124,size:8.7,gap:4});
   }
-  const missingAwards=[!c.badges?.length?"character badges":"",!c.weeklyRecognition?.length?"weekly recognition":"",!c.linkedFamilyRecognition?.length?"linked Mum of the Week":""].filter(Boolean);
-  if(missingAwards.length)paragraph(flow,"No record: "+missingAwards.join(", ")+".",8,palette.muted,6);
+
   if(hasParticipation) {
     const p=c.participation!;
     labelledText(flow,"Participation",[p.qabilaChatDays!==undefined?number(p.qabilaChatDays)+" active Qabila chat days":"",p.classEvents!==undefined?number(p.classEvents)+" confirmed class participation sessions":"",p.communityChatDays!==undefined?number(p.communityChatDays)+" active community chat days":"",p.otherRecorded].filter(Boolean).join(" • "),{labelWidth:96,size:8.6,gap:6});
-  } else paragraph(flow,"No class or community participation activity recorded.",8,palette.muted,6);
+  }
 }
 
 function roadmapCard(flow: PageFlow, label: string, term: string, next: string, currentLabel: string, gap = 9) {
@@ -662,45 +645,54 @@ function roadmapPage(flow: PageFlow,data: StudentReportData) {
 }
 
 function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
-  const roadmaps = data.roadmaps.filter(r=>r.termOverview || r.nextTermOverview);
+  const roadmaps = data.roadmaps.filter(r=>(!data.enrolledDepartments||data.enrolledDepartments.includes(r.department))&&(r.termOverview || r.nextTermOverview));
   const packLabels=data.includedPackLabels??[];
   const planner=data.communityPlanner??[];
   if(!roadmaps.length&&!packLabels.length&&!planner.length)return;
-  // The closing note stays with the planner; a small paragraph must never
-  // create a mostly blank standalone continuation sheet.
-  flow.liveSection("roadmap",Math.min(390,120+Math.ceil(packLabels.length/2)*28+Math.ceil(planner.length/3)*78));
-  if(roadmaps.length) {
-    flow.heading("Departmental learning","");
-    for(const item of roadmaps) {
-      flow.heading(item.label,"",6);
-      if(item.termOverview)labelledText(flow,"This term",item.termOverview,{labelWidth:96,size:9});
-      if(item.nextTermOverview)labelledText(flow,"Next term",item.nextTermOverview,{labelWidth:96,size:9});
+  // Give the curriculum overview a dedicated third page when there is a full
+  // academic and community section. Sparse reports and continuation pages flow
+  // naturally rather than generating an empty or artificially padded sheet.
+  if(flow.pages.length===2 && flow.section==="community") flow.start("roadmap");
+  else flow.liveSection("roadmap",155);
+  const accents:Record<string,string>={arabic:palette.gold,seerah:palette.teal,"life-skills":"#527566"};
+  for(const item of roadmaps) {
+    const columns=[{label:"THIS TERM",value:item.termOverview},{label:"NEXT TERM",value:item.nextTermOverview}].filter(c=>c.value);
+    const cw=(W-24-(columns.length-1)*12)/columns.length;
+    const lines=columns.map(c=>wrapText(c.value!,cw,9.4));
+    const longest=Math.max(...lines.map(l=>l.length));
+    const title=wrapText(item.label + (item.assignedClass ? " | "+item.assignedClass : ""),W-24,10.5,"bold");
+    for(let offset=0;offset<longest;offset+=26) {
+      const chunks=lines.map(l=>l.slice(offset,offset+26));
+      const top=17+title.length*13;
+      const height=top+18+Math.max(...chunks.map(l=>l.length))*13+5;
+      const p=new Paint(), accent=accents[item.department]??palette.teal;
+      p.rect(M,0,W,height,palette.white,palette.border,6);
+      p.rect(M,0,4,height,accent);
+      p.lines(title,M+12,17,10.5,"bold",accent,13);
+      columns.forEach((col,j)=>{
+        const x=M+12+j*(cw+12);
+        p.text(col.label,x,top+2,8,"bold",palette.muted);
+        p.lines(chunks[j],x,top+17,9.4,"regular",palette.ink,13);
+      });
+      flow.add(p.block(height),8);
     }
   }
-  if(packLabels.length) {
-    flow.heading("Departmental documents","",10);
-    for(let i=0;i<packLabels.length;i+=2) {
-      const labels=packLabels.slice(i,i+2),cw=(W-12)/2, lines=labels.map(label=>wrapText(label,cw-20,8.7)),p=new Paint();
-      labels.forEach((_,j)=>{const x=M+j*(cw+12);p.rect(x,3,6,6,palette.gold);p.lines(lines[j],x+13,10,8.7,"regular",palette.ink,11.5);});
-      flow.add(p.block(Math.max(...lines.map(l=>l.length))*11.5+4));
-    }
-  }
+  if(packLabels.length) paragraph(flow,"Complete class learning reports and next-term planners are supplied as separate programme documents.",8.8,palette.teal,9);
   if(planner.length) {
-    flow.heading("Community Building • planned focus",data.plannerPeriod??"",10);
+    flow.ensure(110);
+    flow.heading("Community Building | planned focus",data.plannerPeriod??"",12);
     const cw=(W-16)/3;
     for(let i=0;i<planner.length;i+=3) {
-      const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,9));
-      const height=Math.max(...lines.map(l=>l.length*13+40)), p=new Paint();
-      entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.text(item.month,x+11,17,8.2,"bold",palette.teal);p.lines(lines[j],x+11,34,9,"regular",palette.ink,13);});
-      const last=i+3>=planner.length, note=last&&data.closingNote?wrapText(data.closingNote,W,8.5):[];
-      if(note.length)p.lines(note,M,height+12,8.5,"regular",palette.teal,11.5);
-      flow.add(p.block(height+(note.length?note.length*11.5+8:0)),5);
+      const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,9.4));
+      const height=Math.max(...lines.map(l=>l.length*13+42)), p=new Paint();
+      entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.text(item.month,x+11,17,8.2,"bold",palette.teal);p.lines(lines[j],x+11,34,9.4,"regular",palette.ink,13);});
+      const last=i+3>=planner.length, note=last&&data.closingNote?wrapText(data.closingNote,W,9):[];
+      if(note.length)p.lines(note,M,height+15,9,"regular",palette.teal,12.3);
+      flow.add(p.block(height+(note.length?note.length*12.3+12:0)),5);
     }
   } else if(data.closingNote) {
-    // In the absence of a planner use a compact closing line when it fits;
-    // no single-line continuation page.
-    const lines=wrapText(data.closingNote,W,8.5);
-    if(BOTTOM-flow.y>=lines.length*11.5+6)paragraph(flow,data.closingNote,8.5,palette.teal,4);
+    const lines=wrapText(data.closingNote,W,9);
+    if(BOTTOM-flow.y>=lines.length*12.3+10)paragraph(flow,data.closingNote,9,palette.teal,8);
   }
 }
 

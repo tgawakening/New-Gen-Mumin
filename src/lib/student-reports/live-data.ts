@@ -5,7 +5,7 @@ import { learnerRosterName } from "@/lib/students/roster-name";
 import { adminEvaluationData } from "@/lib/term-evaluations/service";
 import { departmentCoverage, departmentLabels, departments, historicalReviewTeacher, isTestLearner, reportDepartment, uniqueScore, type ReportDepartment, type ScoreRecord } from "./readiness";
 import { submittedTeacherEvaluation, type StudentReportData } from "./model";
-import { requiredReportPacks, reportPacks } from "./packs";
+import { requiredReportPacks, reportPacks, reportPrintFiles, verifiedDepartmentOverviews, unreviewedReportDocuments } from "./packs";
 import { unsupportedReportText } from "./report-text";
 
 const day = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
@@ -22,7 +22,7 @@ export async function loadReportWorkspace(campaignId?: string) {
     db.termReportPreparation.findMany({ where: { campaignId: campaign.id } }),
     db.termReportSettings.findUnique({ where: { campaignId: campaign.id } }),
     db.termEvaluationHistoricalAssignment.findMany({ where: { campaignId: campaign.id } }),
-    db.termReportDocument.findMany({ where: { campaignId: campaign.id }, select: { packKey: true, fileName: true, pageCount: true, updatedAt: true } }),
+    db.termReportDocument.findMany({ where: { campaignId: campaign.id }, select: { packKey: true, fileName: true, pageCount: true, sha256: true, updatedAt: true } }),
     db.teacherProfile.findMany({ where: { isActive: true, user: { role: "TEACHER", status: "ACTIVE" } },
       select: { id: true, user: { select: { firstName: true, lastName: true } }, programAssignments: { select: { programId: true } } } }),
   ]);
@@ -268,8 +268,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
       },
       fardh: prayers.length ? { recordedDays: prayers.length, markedComplete: prayerBreakdown.reduce((sum, row) => sum + row.markedComplete, 0), recordedOpportunities: prayers.length * 5, prayers: prayerBreakdown, recordedPoints: totals.get("Fardh tracker") } : undefined,
     },
-    // Full matched class documents carry the authoritative curriculum text.
-    // No invented overview or unapproved planner appears in a student preview.
+    // Class-level overviews are populated only from verified source fingerprints below.
     roadmaps: learner.coverage.map(c => ({
       department: c.department, label: departmentLabels[c.department],
       assignedClass: c.department === "arabic" ? classLabel : undefined,
@@ -285,8 +284,10 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const expected = requiredReportPacks(result);
   const missing = expected.filter(key => !workspace.documents.some(doc => doc.packKey === key));
   if (missing.length) warnings.push("Missing departmental PDFs: " + missing.map(key => reportPacks.find(pack => pack.key === key)?.label ?? key).join("; "));
-  const documentNames:Record<string,string>={"arabic-basic":"Arabic & Tajweed | Beginner report and planner","arabic-advanced":"Arabic & Tajweed | Advanced report and planner","arabic-shared-report":"Arabic & Tajweed | Learning report","arabic-shared-planner":"Arabic & Tajweed | Curriculum planner","seerah-report":"Seerah & Tarbiyah | Learning report","seerah-planner":"Seerah & Tarbiyah | Curriculum planner","life-skills":"Leadership & Life Skills | Report and planner"};
-  result.includedPackLabels = expected.filter(key => workspace.documents.some(doc=>doc.packKey===key)).map(key=>documentNames[key]);
+  result.roadmaps = verifiedDepartmentOverviews(result, workspace.documents);
+  result.includedPackLabels = reportPrintFiles(result, workspace.documents).map(file=>file.label);
+  const unreviewed = unreviewedReportDocuments(result, workspace.documents);
+  if (unreviewed.length) warnings.push("Review updated curriculum summary and document boundaries: " + unreviewed.join("; "));
   if (arabic && !result.arabicPack) warnings.push("Confirm the Arabic teacher and class-level document mapping.");
 
   return result;
