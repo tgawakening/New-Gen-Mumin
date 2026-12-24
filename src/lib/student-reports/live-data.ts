@@ -172,11 +172,11 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const [student, candidates, ledger, prayers, sunnah, awards, familyAwards, homework, attendance, messages] = await Promise.all([
     db.studentProfile.findUnique({ where: { id: studentId }, select: { userId: true, houseMembership: { include: { house: true } } } }),
     preloadedCandidates ?? (selectedKeys.length ? loadQuizCandidates(workspace) : Promise.resolve([])),
-    db.housePointLedger.findMany({ where: { studentId, awardedAt: window }, select: { sourceType: true, points: true } }),
+    db.housePointLedger.findMany({ where: { studentId, awardedAt: window }, select: { sourceType: true, sourceId: true, points: true } }),
     db.fardhPrayerDay.findMany({ where: { studentId, dayKey: days } }),
     db.missionAttempt.findMany({ where: { studentId, submittedAt: { not: null }, submissionDay: days, mission: { title: { contains: "Sunnah Tracker" } } }, select: { submissionDay: true } }),
-    db.recognitionAward.findMany({ where: { isPublic: true, revokedAt: null, awardedAt: window, OR: [{ studentId }, { secondStudentId: studentId }, { additionalRecipients: { some: { studentId } } }] }, select: { id: true, title: true, badgeKey: true, awardedAt: true, featuredWeek: true, description: true, secondStudentId: true, additionalRecipients: { select: { studentId: true } } } }),
-    db.parentRecognitionAward.findMany({ where: { pointsStudentId: studentId, parentId: { not: null }, isPublic: true, revokedAt: null, awardedAt: window, badgeKey: "MUM_OF_WEEK" }, select: { id: true, title: true, featuredWeek: true, description: true } }),
+    db.recognitionAward.findMany({ where: { isPublic: true, revokedAt: null, awardedAt: window, OR: [{ studentId }, { secondStudentId: studentId }, { additionalRecipients: { some: { studentId } } }] }, select: { id: true, title: true, badgeKey: true, awardedAt: true, featuredWeek: true, description: true, evidence: true, secondStudentId: true, additionalRecipients: { select: { studentId: true } } } }),
+    db.parentRecognitionAward.findMany({ where: { parentId: { not: null }, OR:[{parent:{students:{some:{studentId}}}},{pointsStudentId:studentId}], isPublic: true, revokedAt: null, awardedAt: window, badgeKey: "MUM_OF_WEEK" }, select: { id: true, title: true, featuredWeek: true, awardedAt:true, description: true, evidence:true } }),
     db.assignmentSubmission.findMany({ where: { studentId, submittedAt: window, status: { in: ["SUBMITTED", "REVIEWED"] }, assignment: { programId: { in: workspace.relevant.filter(program => learner.coverage.some(c => c.department === program.department)).map(program => program.id) } } }, select: { assignmentId: true } }),
     db.attendanceRecord.findMany({where:{studentId, lessonDate:window, status:{in:["PRESENT","LATE"]}, scheduleId:{not:null}, enrollment:{programId:{in:workspace.relevant.filter(program=>learner.coverage.some(c=>c.department===program.department)).map(program=>program.id)}}},select:{scheduleId:true,attendanceDay:true,lessonDate:true}}),
     db.communityMessage.findMany({where:{createdAt:window,status:"VISIBLE",author:{studentProfile:{is:{id:studentId}}},room:{type:{in:["CLASS_ROOM","BOYS_CIRCLE","GIRLS_CIRCLE","PROJECT_TEAM","MENTOR_QA"]}}},select:{createdAt:true}}),
@@ -222,13 +222,13 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const arabicLevel = badeeGroup && (savedLevel === "beginner" || savedLevel === "advanced") ? savedLevel : undefined;
   const safeClassNames = classes.filter(title => !unsupportedReportText(title));
   const classLabel = arabicLevel ? "Abdul Badee • " + (arabicLevel === "advanced" ? "Advanced Arabic" : "Beginner / Basic Arabic")
-    : safeClassNames.length ? safeClassNames.join(", ")
-      : arabicTeachers.length ? arabicTeachers.join(" / ") + " group"
-      : undefined;
+    : arabicTeachers.length === 1 ? arabicTeachers[0] + " group"
+      : arabicTeachers.length > 1 ? undefined
+      : safeClassNames.length === 1 ? safeClassNames[0] : undefined;
   if (badeeGroup && !arabicLevel) warnings.push("Confirm beginner or advanced Arabic placement for this preview.");
   if (selected.some(candidate => unsupportedReportText(candidate.title))) warnings.push("Arabic-script assessment titles are displayed using English department labels in the PDF. The original titles are retained in the assessment list.");
   if (unsupportedReportText(learner.name)) warnings.push("Learner name needs a PDF font check.");
-  if (awards.some(a=>unsupportedReportText(a.title)||(!a.secondStudentId&&!a.additionalRecipients.length&&unsupportedReportText(a.description)))||familyAwards.some(a=>unsupportedReportText(a.title)||unsupportedReportText(a.description))) warnings.push("Recognition text contains an unsupported print character. Review the original award before printing.");
+  if (awards.some(a=>unsupportedReportText(a.title)||(!a.secondStudentId&&!a.additionalRecipients.length&&unsupportedReportText(a.evidence||a.description)))||familyAwards.some(a=>unsupportedReportText(a.title)||unsupportedReportText(a.evidence||a.description))) warnings.push("Recognition text contains an unsupported print character. Review the original award before printing.");
   if (!homework.length) warnings.push("No verified portal homework submission records in the term.");
   if (!ledger.length) warnings.push("No Qabila point ledger entries in the term.");
   if (!student.houseMembership?.qabilaGroup) warnings.push("Qabila membership not recorded.");
@@ -254,8 +254,12 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
       netPoints: ledger.length ? ledger.reduce((sum, row) => sum + row.points, 0) : undefined,
       contributions: Array.from(totals, ([label, points]) => ({ category: label, label, points })),
       badges: awards.filter(award => award.badgeKey !== "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, earnedAt: day(award.awardedAt) })),
-      weeklyRecognition: awards.filter(award => award.badgeKey === "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || day(award.awardedAt), reason: !award.secondStudentId && !award.additionalRecipients.length && !unsupportedReportText(award.description) ? award.description : undefined })),
-      linkedFamilyRecognition: familyAwards.map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || undefined, reason: !unsupportedReportText(award.description) ? award.description : undefined })),
+      weeklyRecognition: awards.filter(award => award.badgeKey === "MUMIN_OF_WEEK").map(award => ({ id: award.id, title: award.title, week: award.featuredWeek || day(award.awardedAt), reason: !award.secondStudentId && !award.additionalRecipients.length && !unsupportedReportText(award.evidence||award.description) ? (award.evidence||award.description) : undefined })),
+      linkedFamilyRecognition: familyAwards.map(award => {
+        const credits=ledger.filter(row=>row.sourceType==="PARENT_RECOGNITION_MUM_OF_WEEK"&&row.sourceId===award.id);
+        const evidence=award.evidence||award.description;
+        return {id:award.id,title:award.title,week:award.featuredWeek||day(award.awardedAt),reason:!unsupportedReportText(evidence)?evidence:undefined,childPointsNote:credits.length ? credits.reduce((sum,row)=>sum+row.points,0)+" family recognition points credited to this learner" : undefined};
+      }),
       sunnah: { recordedDays: sunnah.length ? new Set(sunnah.map(row => row.submissionDay)).size : undefined, submissionCredit: points("SUNNAH_DAILY"), taskCredit: points("SUNNAH_TASK"), recordedPoints: totals.get("Sunnah tracker") },
   
       participation: {

@@ -664,7 +664,9 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   const packLabels=data.includedPackLabels??[];
   const planner=data.communityPlanner??[];
   if(!roadmaps.length&&!packLabels.length&&!planner.length)return;
-  flow.liveSection("roadmap",225);
+  // The closing note stays with the planner; a small paragraph must never
+  // create a mostly blank standalone continuation sheet.
+  flow.liveSection("roadmap",Math.min(390,120+Math.ceil(packLabels.length/2)*28+Math.ceil(planner.length/3)*78));
   if(roadmaps.length) {
     flow.heading("Departmental learning","");
     for(const item of roadmaps) {
@@ -675,7 +677,11 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   }
   if(packLabels.length) {
     flow.heading("Departmental documents","",10);
-    for(const label of packLabels) { const p=new Paint(); const lines=wrapText(label,W-25,9);p.rect(M,3,7,7,palette.gold);p.lines(lines,M+16,10,9,"regular",palette.ink,12);flow.add(p.block(lines.length*12+7)); }
+    for(let i=0;i<packLabels.length;i+=2) {
+      const labels=packLabels.slice(i,i+2),cw=(W-12)/2, lines=labels.map(label=>wrapText(label,cw-20,8.7)),p=new Paint();
+      labels.forEach((_,j)=>{const x=M+j*(cw+12);p.rect(x,3,6,6,palette.gold);p.lines(lines[j],x+13,10,8.7,"regular",palette.ink,11.5);});
+      flow.add(p.block(Math.max(...lines.map(l=>l.length))*11.5+4));
+    }
   }
   if(planner.length) {
     flow.heading("Community Building • planned focus",data.plannerPeriod??"",10);
@@ -684,10 +690,16 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
       const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,9));
       const height=Math.max(...lines.map(l=>l.length*13+40)), p=new Paint();
       entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.text(item.month,x+11,17,8.2,"bold",palette.teal);p.lines(lines[j],x+11,34,9,"regular",palette.ink,13);});
-      flow.add(p.block(height),5);
+      const last=i+3>=planner.length, note=last&&data.closingNote?wrapText(data.closingNote,W,8.5):[];
+      if(note.length)p.lines(note,M,height+12,8.5,"regular",palette.teal,11.5);
+      flow.add(p.block(height+(note.length?note.length*11.5+8:0)),5);
     }
+  } else if(data.closingNote) {
+    // In the absence of a planner use a compact closing line when it fits;
+    // no single-line continuation page.
+    const lines=wrapText(data.closingNote,W,8.5);
+    if(BOTTOM-flow.y>=lines.length*11.5+6)paragraph(flow,data.closingNote,8.5,palette.teal,4);
   }
-  if(data.closingNote)paragraph(flow,data.closingNote,9,palette.teal,12);
 }
 
 export function layoutStudentReport(data: StudentReportData, appendedPageCount = 0): ReportPage[] {
