@@ -323,7 +323,7 @@ test('typical three-programme individual report keeps real overviews and omits e
   for(const phrase of ['Books 3 and 4','24 planned sessions','First aid and emergency response','separate programme documents']) assert.ok(text.includes(phrase),phrase);
   for(const phrase of ['No record:','No homework submission activity recorded','No assessment recorded','linked Mum of the Week']) assert.ok(!text.includes(phrase),phrase);
 });
-test('long paragraph reviews and dense community records do not strand the planner on an extra page',()=>{
+test('long paragraph reviews and dense community records keep readable flow without an isolated planner fragment',()=>{
   const d=structuredClone(demo);d.mode='student';d.draft=true;d.enrolledDepartments=['arabic','seerah','life-skills'];d.arabicPack='shared';
   d.assessments=[d.assessments[0]];d.roadmaps=packModule.verifiedDepartmentOverviews(d,reviewedFiles);
   d.evaluations[0].remarks='Strong reading and listening skills. Continue to practise speaking and understanding natural language.';
@@ -332,7 +332,10 @@ test('long paragraph reviews and dense community records do not strand the plann
   d.community.contributions=[{category:'Sunnah',label:'Sunnah tracker',points:1000},{category:'Fardh',label:'Fardh tracker',points:1000},{category:'Quiz',label:'Quiz credits',points:100},{category:'Class',label:'Class credits',points:200},{category:'Award',label:'Recognition credits',points:200},{category:'Other',label:'Other recorded credits',points:300}];
   d.communityPlanner=d.communityPlanner.slice(0,3);d.includedPackLabels=['Arabic report','Seerah report','Leadership report'];delete d.homework;delete d.community.linkedFamilyRecognition;
   const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
-  assert.equal(pages.length,3);assert.ok(text.includes('FINISH REVIEW'));assert.ok(text.includes('Community Building | planned focus'));
+  assert.ok(pages.length>=3&&pages.length<=4);assert.ok(text.includes('FINISH REVIEW'));assert.ok(text.includes('Community Building | planned focus'));
+  const last=pages.at(-1).commands.filter(c=>c.type==='text'&&c.y>=160&&c.y<785);
+  assert.ok(last.length>=12,'a continuation should not contain only a stranded planner fragment');
+  assert.ok(last.some(c=>c.text==='Seerah & Tarbiyah'||c.text==='Leadership & Life Skills'));
 });
 
 test('live visual hierarchy uses evidence-only assessment bars and correct section bookmark anchors',()=>{

@@ -3,7 +3,7 @@ import type { StudentReportData } from "./model";
 import type { ReportPrintFile } from "./packs";
 
 // Increment when report rendering or print pack formatting changes.
-const reportEdition = "2026-12-24-spaced-faculty-review-v1";
+const reportEdition = "2026-12-24-balanced-print-review-v2";
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,stable(item)]));
