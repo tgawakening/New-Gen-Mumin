@@ -30,7 +30,8 @@ export async function GET(request: Request) {
       // The default is the individual report ONLY. No department pages are
       // appended, so a family receives a readable report and separate booklets.
       pdf=new Uint8Array(createStudentReportPdf(draft));
-      filename="GenM_Individual_Report_Draft.pdf";
+      const learnerName=draft.student.name.normalize("NFKD").replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").slice(0,80) || "Learner";
+      filename="GenM_"+learnerName+"_"+student.slice(-6)+"_Individual_Report_Draft.pdf";
     }
     const disposition=params.get("download")==="1"?"attachment":"inline";
     return new Response(Buffer.from(pdf), { headers: { ...noStore, "Content-Type": "application/pdf", "Content-Disposition": disposition+'; filename="'+filename+'"', "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'" } });

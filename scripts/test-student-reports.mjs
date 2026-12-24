@@ -322,3 +322,14 @@ test('typical three-programme individual report keeps real overviews and omits e
   for(const phrase of ['Books 3 and 4','24 planned sessions','First aid and emergency response','separate programme documents']) assert.ok(text.includes(phrase),phrase);
   for(const phrase of ['No record:','No homework submission activity recorded','No assessment recorded','linked Mum of the Week']) assert.ok(!text.includes(phrase),phrase);
 });
+test('long paragraph reviews and dense community records do not strand the planner on an extra page',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;d.enrolledDepartments=['arabic','seerah','life-skills'];d.arabicPack='shared';
+  d.assessments=[d.assessments[0]];d.roadmaps=packModule.verifiedDepartmentOverviews(d,reviewedFiles);
+  d.evaluations[0].remarks='Strong reading and listening skills. Continue to practise speaking and understanding natural language.';
+  d.evaluations[1].remarks=Array.from({length:7},(_,i)=>'The learner showed a thoughtful approach to group tasks and contributed to classroom discussions. Continued consistent participation and communication will support growth in the next term. '+(i===6?'FINISH REVIEW':'')).join('\n\n');
+  d.evaluations[2].remarks='The learner displayed strong analytical skills and respectful behaviour. More consistent participation and sharing insights during practical sessions are encouraged.';
+  d.community.contributions=[{category:'Sunnah',label:'Sunnah tracker',points:1000},{category:'Fardh',label:'Fardh tracker',points:1000},{category:'Quiz',label:'Quiz credits',points:100},{category:'Class',label:'Class credits',points:200},{category:'Award',label:'Recognition credits',points:200},{category:'Other',label:'Other recorded credits',points:300}];
+  d.communityPlanner=d.communityPlanner.slice(0,3);d.includedPackLabels=['Arabic report','Seerah report','Leadership report'];delete d.homework;delete d.community.linkedFamilyRecognition;
+  const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
+  assert.equal(pages.length,3);assert.ok(text.includes('FINISH REVIEW'));assert.ok(text.includes('Community Building | planned focus'));
+});

@@ -145,9 +145,9 @@ class PageFlow {
     this.section=section;
     const p=new Paint(),h=headings[section];
     p.line(M,0,W);
-    p.text(h.kicker,M,17,8,"bold",palette.gold);
-    p.text(h.title,M,39,20,"display",palette.teal);
-    this.add(p.block(51),12);
+    p.text(h.kicker,M,12,8,"bold",palette.gold);
+    p.text(h.title,M,32,19,"display",palette.teal);
+    this.add(p.block(39),8);
   }
 
   finish(appendedPageCount = 0) {
@@ -346,11 +346,14 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
     if (remarks.length) {
       // Full-width, compact feedback bands avoid wasting height beside longer
       // remarks. Every submitted word is retained; long comments flow intact.
-      const size = 9, leading = 11.9;
-      flow.ensure(85);
+      flow.ensure(76);
       flow.heading("Teacher remarks & next steps", "", 8);
       for (const e of remarks) {
-        const lines=wrapText(e.remarks!,W-24,size);
+        // Keep all words and paragraph breaks, but avoid a full blank
+        // line between paragraphs in longer comments.
+        const long = e.remarks!.length > 450;
+        const size = long ? 8.6 : 9, leading = long ? 11.4 : 11.9;
+        const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-24,size);
         let offset=0;
         while(offset<lines.length) {
           const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-24,9.2,"bold");
@@ -652,36 +655,41 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   // Give the curriculum overview a dedicated third page when there is a full
   // academic and community section. Sparse reports and continuation pages flow
   // naturally rather than generating an empty or artificially padded sheet.
-  if(flow.pages.length===2 && flow.section==="community") flow.start("roadmap");
+  if(flow.pages.length===2 && flow.section==="community" && flow.y>300) flow.start("roadmap");
   else flow.liveSection("roadmap",155);
   const accents:Record<string,string>={arabic:palette.gold,seerah:palette.teal,"life-skills":"#527566"};
+  const tight=flow.y>200;
+  const size=tight?8.8:9.4, leading=tight?11.4:13;
   for(const item of roadmaps) {
     const columns=[{label:"THIS TERM",value:item.termOverview},{label:"NEXT TERM",value:item.nextTermOverview}].filter(c=>c.value);
     const cw=(W-24-(columns.length-1)*12)/columns.length;
-    const lines=columns.map(c=>wrapText(c.value!,cw,9.4));
+    const lines=columns.map(c=>wrapText(c.value!,cw,size));
     const longest=Math.max(...lines.map(l=>l.length));
-    const title=wrapText(item.label + (item.assignedClass ? " | "+item.assignedClass : ""),W-24,10.5,"bold");
+    const title=wrapText(item.label + (item.assignedClass ? " | "+item.assignedClass : ""),W-24,tight?10:10.5,"bold");
     for(let offset=0;offset<longest;offset+=26) {
       const chunks=lines.map(l=>l.slice(offset,offset+26));
-      const top=17+title.length*13;
-      const height=top+18+Math.max(...chunks.map(l=>l.length))*13+5;
+      const top=(tight?12:17)+title.length*13;
+      const height=top+(tight?13:18)+Math.max(...chunks.map(l=>l.length))*leading+5;
       const p=new Paint(), accent=accents[item.department]??palette.teal;
       p.rect(M,0,W,height,palette.white,palette.border,6);
       p.rect(M,0,4,height,accent);
-      p.lines(title,M+12,17,10.5,"bold",accent,13);
+      p.lines(title,M+12,tight?13:17,tight?10:10.5,"bold",accent,13);
       columns.forEach((col,j)=>{
         const x=M+12+j*(cw+12);
         p.text(col.label,x,top+2,8,"bold",palette.muted);
-        p.lines(chunks[j],x,top+17,9.4,"regular",palette.ink,13);
+        p.lines(chunks[j],x,top+(tight?13:17),size,"regular",palette.ink,leading);
       });
-      flow.add(p.block(height),8);
+      flow.add(p.block(height),tight?5:8);
     }
   }
-  if(packLabels.length) paragraph(flow,"Complete class learning reports and next-term planners are supplied as separate programme documents.",8.8,palette.teal,9);
+  if(packLabels.length) paragraph(flow,"Complete class learning reports and next-term planners are supplied as separate programme documents.",8.5,palette.teal,tight?5:9);
   if(planner.length) {
-    flow.ensure(110);
-    flow.heading("Community Building | planned focus",data.plannerPeriod??"",12);
     const cw=(W-16)/3;
+    const plannerLines=planner.slice(0,3).map(item=>wrapText(item.topic,cw-22,9.4));
+    const firstHeight=Math.max(...plannerLines.map(l=>l.length*13+42));
+    const firstNote=planner.length<=3&&data.closingNote?wrapText(data.closingNote,W,9).length*12.3+12:0;
+    flow.ensure(30+firstHeight+firstNote+13);
+    flow.heading("Community Building | planned focus",data.plannerPeriod??"",8);
     for(let i=0;i<planner.length;i+=3) {
       const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,9.4));
       const height=Math.max(...lines.map(l=>l.length*13+42)), p=new Paint();
