@@ -333,3 +333,23 @@ test('long paragraph reviews and dense community records do not strand the plann
   const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
   assert.equal(pages.length,3);assert.ok(text.includes('FINISH REVIEW'));assert.ok(text.includes('Community Building | planned focus'));
 });
+
+test('live visual hierarchy uses evidence-only assessment bars and correct section bookmark anchors',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;d.enrolledDepartments=['arabic','seerah','life-skills'];d.arabicPack='shared';
+  d.assessments=[{department:'arabic',label:'Arabic & Tajweed',obtainedMarks:20,maximumMarks:25,evidence:'Recorded Arabic results'},{department:'seerah',label:'Seerah',qualitativeResult:'Qualitative response',evidence:'Teacher observation'},{department:'life-skills',label:'Leadership'}];
+  d.roadmaps=packModule.verifiedDepartmentOverviews(d,reviewedFiles);
+  d.communityPlanner=d.communityPlanner.slice(0,3);d.includedPackLabels=['Arabic report','Seerah report','Leadership report'];
+  const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
+  assert.ok(text.includes('20 / 25 • 80%'));assert.ok(text.includes('Qualitative response'));
+  assert.ok(!/(?:^|[^0-9])0%/.test(text)); // no synthetic missing-result percentage
+  const scoreBars=pages.flatMap(p=>p.commands).filter(c=>c.type==='rect'&&c.height===4&&c.fill==='#a1782d');
+  assert.equal(scoreBars.length,1);
+  const anchors=[...new Set(pages.flatMap(p=>p.sectionStarts))];
+  assert.deepEqual(Array.from(anchors),['academic','community','roadmap']);
+  assert.ok(pages.flatMap(p=>p.commands).some(c=>c.type==='rect'&&c.fill==='#fcf7eb'));
+  const sparse=structuredClone(d);delete sparse.community;sparse.assessments=[];sparse.roadmaps=[];delete sparse.communityPlanner;sparse.includedPackLabels=[];
+  const sparsePages=layoutStudentReport(sparse);
+  assert.deepEqual(Array.from(new Set(sparsePages.flatMap(p=>p.sectionStarts))),['academic']);
+  assert.ok(!sparsePages.flatMap(p=>p.commands).some(c=>c.type==='rect'&&c.height===4&&c.fill==='#a1782d'));
+  checkGeometry(sparsePages);
+});

@@ -61,6 +61,16 @@ export function createStudentReportPdf(data: StudentReportData, autoPrint = fals
     if (i > 0) pdf.addPage([A4.width, A4.height], "portrait");
     page.commands.forEach(command => paint(pdf, command));
   });
+  // Real PDF bookmarks for screen navigation. They do not change the printed
+  // design or introduce empty sections for missing evidence.
+  const sectionLabels={academic:"Individual progress",community:"Community and personal growth",roadmap:"Learning roadmap and next term"};
+  const seen=new Set<string>();
+  pages.forEach((page,i)=>page.sectionStarts.forEach(section=>{
+    if(!seen.has(section)){
+      pdf.outline.add(null,sectionLabels[section],{pageNumber:i+1});
+      seen.add(section);
+    }
+  }));
   if (autoPrint) pdf.autoPrint({ variant: "non-conform" });
   return pdf.output("arraybuffer");
 }
