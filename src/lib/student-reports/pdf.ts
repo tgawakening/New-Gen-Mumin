@@ -2,11 +2,14 @@ import "server-only";
 import { jsPDF } from "jspdf";
 import { A4, layoutStudentReport, type DrawCommand, type Font } from "./layout";
 import { regularFont, boldFont, displayFont, reportLogo } from "./pdf-assets";
+import { unicodeFont } from "./pdf-unicode";
+import { printableText } from "./report-text";
 import type { StudentReportData } from "./model";
 
 const fonts: Record<Font, { file: string; family: string; style: "normal" | "bold"; data: string }> = {
   regular: { file: "GenMReportSans-Regular.ttf", family: "GenMReportSans", style: "normal", data: regularFont },
   bold: { file: "GenMReportSans-Bold.ttf", family: "GenMReportSans", style: "bold", data: boldFont },
+  unicode: { file: "GenMReportUnicode-Regular.ttf", family: "GenMReportUnicode", style: "normal", data: unicodeFont },
   display: { file: "GenMReportDisplay-Regular.ttf", family: "GenMReportDisplay", style: "normal", data: displayFont },
 };
 
@@ -18,7 +21,7 @@ function paint(pdf: jsPDF, command: DrawCommand) {
       pdf.setFontSize(command.size);
       pdf.setTextColor(command.color);
       // Explicit baseline and line positions, no renderer-dependent wrapping.
-      pdf.text(command.text, command.x, command.y, { baseline: "alphabetic" });
+      pdf.text(printableText(command.text), command.x, command.y, { baseline: "alphabetic" });
       return;
     }
     case "rect": {
@@ -42,8 +45,8 @@ function paint(pdf: jsPDF, command: DrawCommand) {
 
 /** Vector PDF renderer for the same reusable report layout on preview, print
  * and download. One PDF, no raster screenshots, no browser font differences. */
-export function createStudentReportPdf(data: StudentReportData, autoPrint = false) {
-  const pages = layoutStudentReport(data);
+export function createStudentReportPdf(data: StudentReportData, autoPrint = false, appendedPageCount = 0) {
+  const pages = layoutStudentReport(data, appendedPageCount);
   const pdf = new jsPDF({ orientation: "portrait", format: [A4.width, A4.height], unit: "pt", compress: true, putOnlyUsedFonts: true });
   for (const font of Object.values(fonts)) {
     pdf.addFileToVFS(font.file, font.data);
