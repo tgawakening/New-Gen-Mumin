@@ -2,6 +2,7 @@ export function getTeacherNavItems() {
   return [
     { label: "Dashboard", href: "/teacher", icon: "home" },
     { label: "Term-End Evaluations", href: "/teacher/term-evaluations", icon: "reports" },
+    { label: "Report Review", href: "/teacher/report-review", icon: "reports" },
     { label: "Roster", href: "/teacher/roster", icon: "check" },
     { label: "Live Sessions", href: "/teacher/live-sessions", icon: "video" },
     { label: "Badges & Certificates", href: "/teacher/recognition", icon: "quiz" },
@@ -26,3 +27,4 @@ export function getTeacherNavItems() {
     { label: "Profile", href: "/teacher/profile", icon: "profile" },
   ];
 }
+

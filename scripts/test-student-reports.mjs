@@ -1,3 +1,4 @@
+import * as requireForReview from "node:crypto";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -352,4 +353,53 @@ test('live visual hierarchy uses evidence-only assessment bars and correct secti
   assert.deepEqual(Array.from(new Set(sparsePages.flatMap(p=>p.sectionStarts))),['academic']);
   assert.ok(!sparsePages.flatMap(p=>p.commands).some(c=>c.type==='rect'&&c.height===4&&c.fill==='#a1782d'));
   checkGeometry(sparsePages);
+});
+
+test('teacher remark panels retain comfortable visible gaps in printable reports',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;
+  d.evaluations=d.evaluations.slice(0,3).map(e=>({...e,remarks:'A distinct short teacher note.'}));
+  const pages=layoutStudentReport(d);checkGeometry(pages);
+  const fills=['#fcf7eb','#eff6f4','#f0f5ef'];
+  let adjacent=0;
+  for(const page of pages){
+    const cards=page.commands.filter(c=>c.type==='rect'&&fills.includes(c.fill)&&c.width>500&&c.height>=30);
+    for(let i=1;i<cards.length;i++){
+      if(cards[i].y>cards[i-1].y){
+        const gap=cards[i].y-cards[i-1].y-cards[i-1].height;
+        assert.ok(gap>=8-0.01,'remark cards should not touch: '+gap);
+        adjacent++;
+      }
+    }
+  }
+  assert.ok(adjacent>0);
+});
+
+test('faculty decisions require acknowledgement or a specific adjustment request, and are version-specific',()=>{
+  const {reportRevision,reviewDecision}=load('src/lib/student-reports/review-version.ts',{'node:crypto':{createHash:requireForReview.createHash}});
+  const draft=structuredClone(demo);
+  const files=[{key:'one',packKey:'one',label:'Report',theme:'arabic',kind:'report',firstPage:1,lastPage:2,sha256:'abc'}];
+  const revision=reportRevision(draft,files);
+  assert.equal(revision.length,64);
+  assert.equal(reportRevision(structuredClone(draft),structuredClone(files)),revision);
+  assert.notEqual(reportRevision({...draft,student:{...draft.student,name:'Updated'}},files),revision);
+  assert.notEqual(reportRevision(draft,[{...files[0],sha256:'def'}]),revision);
+  assert.notEqual(reportRevision(draft,[{...files[0],lastPage:3}]),revision);
+  assert.equal(reviewDecision('APPROVED','',false),false);
+  assert.equal(reviewDecision('APPROVED','',true),true);
+  assert.equal(reviewDecision('CHANGES_REQUESTED','  ',true),false);
+  assert.equal(reviewDecision('CHANGES_REQUESTED','Confirm assessment title',false),true);
+  assert.equal(reviewDecision('PUBLISHED','',true),false);
+});
+
+test('faculty access requires both explicit campaign grant and an active faculty account',async()=>{
+  let profile={id:'profile'},grant={enabled:true},lookup;
+  const faculty=load('src/lib/student-reports/faculty-review.ts',{
+    '@/lib/db':{db:{teacherProfile:{findFirst:async({where})=>{assert.equal(where.user.role,'TEACHER');assert.equal(where.user.status,'ACTIVE');assert.equal(where.isActive,true);return profile;}},termReportReviewer:{findUnique:async({where})=>{lookup=where.campaignId_teacherUserId;return grant;}}}},
+    './live-data':{},'./packs':{},'./review-version':{}
+  });
+  assert.equal(await faculty.facultyReviewAccess('teacher','term'),true);
+  assert.equal(lookup.campaignId,'term');assert.equal(lookup.teacherUserId,'teacher');
+  grant={enabled:false};assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
+  grant=null;assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
+  grant={enabled:true};profile=null;assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
 });

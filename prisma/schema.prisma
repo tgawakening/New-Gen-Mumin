@@ -331,6 +331,36 @@ model TermEvaluationCampaign {
   historicalAssignments TermEvaluationHistoricalAssignment[]
   reportSettings TermReportSettings?
   reportDocuments TermReportDocument[]
+  reportReviewers TermReportReviewer[]
+  reportReviews TermReportFacultyReview[]
+}
+
+// Explicit campaign-only faculty review access, separate from teaching permissions.
+model TermReportReviewer {
+  campaignId String
+  teacherUserId String
+  enabled Boolean @default(true)
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, teacherUserId])
+  @@index([teacherUserId, enabled])
+}
+
+// A review applies only to the exact report version and matching print files.
+model TermReportFacultyReview {
+  campaignId String
+  studentId String
+  teacherUserId String
+  revision String @db.VarChar(64)
+  decision String @db.VarChar(32)
+  notes String @db.Text
+  updatedAt DateTime @updatedAt
+  campaign TermEvaluationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, studentId, teacherUserId, revision])
+  @@index([campaignId, teacherUserId, updatedAt])
 }
 
 model TermReportPreparation {
