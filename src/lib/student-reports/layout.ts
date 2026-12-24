@@ -1,8 +1,10 @@
 import { fontFor, printableText, textMetrics, type ReportFont } from "./report-text";
-import { recordedRatio, supportedHomeworkPercentage, validPercentage, type DepartmentAssessment, type StudentReportData, type TeacherEvaluation, type Recognition } from "./model";
+import { recordedRatio, supportedHomeworkPercentage, validPercentage, type DepartmentAssessment, type StudentReportData, type TeacherEvaluation, type Recognition, type PrayerRecord } from "./model";
 
 export const A4 = { width: 595.276, height: 841.89 };
 const M = 35, W = A4.width - M * 2, RIGHT = M + W, BOTTOM = 785;
+// Hard minimums for every live report, independent of the density variant.
+const SECTION_GAP = 28, SECTION_HEADING_BOTTOM = 23, SUBSECTION_GAP = 14;
 export const palette = {
   ink: "#223840", muted: "#62747a", teal: "#214b4b", white: "#ffffff",
   cream: "#fff9e8", offWhite: "#f7f7f2", paleTeal: "#eaf1ed", border: "#dce2dd",
@@ -10,11 +12,13 @@ export const palette = {
   contribution: ["#b18434", "#37645f", "#88aca5", "#d7b56c", "#6b8675", "#536d7d", "#94886d", "#3e827d"],
 };
 export type Font = ReportFont;
+export type ReportIcon = "book" | "history" | "compass" | "chart" | "review" | "people" | "award" | "calendar" | "sun" | "clock" | "checklist" | "route";
 export type DrawCommand =
   | { type: "text"; x: number; y: number; text: string; size: number; font: Font; color: string }
   | { type: "rect"; x: number; y: number; width: number; height: number; fill: string; stroke?: string; radius?: number }
   | { type: "line"; x: number; y: number; width: number; color: string }
-  | { type: "logo"; x: number; y: number; width: number; height: number };
+  | { type: "logo"; x: number; y: number; width: number; height: number }
+  | { type: "icon"; name: ReportIcon; x: number; y: number; width: number; height: number; color: string };
 export type ReportSection = "academic" | "community" | "roadmap";
 export type ReportPage = { section: ReportSection; sectionStarts: ReportSection[]; commands: DrawCommand[] };
 type Block = { height: number; commands: DrawCommand[] };
@@ -28,6 +32,8 @@ const departmentStyles:Record<string,{accent:string;background:string}> = {
   seerah: { accent: "#285653", background: "#eff6f4" },
   "life-skills": { accent: "#537564", background: "#f0f5ef" },
 };
+const departmentIcon=(department:string):ReportIcon=>department==="arabic"?"book":department==="seerah"?"history":department==="life-skills"?"compass":"review";
+const subsectionIcon=(title:string):ReportIcon=>title.startsWith("Academic")?"chart":title.startsWith("Teacher")?"review":title.includes("homework")?"checklist":title.includes("tracker")?"calendar":title.includes("Recognition")?"award":title.includes("Contribution")?"chart":title.includes("Community")?"people":"route";
 const departmentStyle=(department:string)=>departmentStyles[department] ?? { accent: palette.teal, background: palette.offWhite };
 
 export function measureText(text: string, size: number, font: Font = "regular") {
@@ -72,6 +78,7 @@ class Paint {
     this.commands.push({ type: "rect", x, y, width, height, fill, stroke, radius });
   }
   line(x: number, y: number, width: number, color = palette.border) { this.commands.push({ type: "line", x, y, width, color }); }
+  icon(name: ReportIcon, x: number, y: number, size: number, color = palette.teal) { this.commands.push({ type: "icon", name, x, y, width: size, height: size, color }); }
   logo() { this.commands.push({ type: "logo", x: M, y: 22.57, width: 77, height: 43.43 }); }
   block(height: number): Block { return { height, commands: this.commands }; }
 }
@@ -109,13 +116,20 @@ class PageFlow {
       p.lines(lines.slice(0, 2), 122, 59, 7.5, "bold", palette.teal, 9);
     }
     p.line(M, 72, W);
-    p.text(h.kicker + (continued ? " • CONTINUED" : ""), M, 91, 8, "bold", palette.gold);
+    const kicker=h.kicker+(continued?" • CONTINUED":"");
+    p.text(kicker, M, 91, 8, "bold", palette.gold);
+    if(this.data.mode==="student")p.icon(section==="academic"?"book":section==="community"?"people":"route",M+measureText(kicker,8,"bold")+8,82,11,palette.gold);
     const compact = this.data.mode === "student" && (!this.comfortable || continued);
     p.text(h.title, M, compact ? 115 : 124, continued ? 21 : 25, "display");
+    if (continued && this.data.mode==="student") {
+      this.y=135;
+      this.pages.push({section,sectionStarts:[section],commands:p.commands});
+      return;
+    }
     const subtitle = h.subtitle + (section === "academic" && this.data.mode === "demonstration" ? " | Illustrative data only" : "");
     const sublines = wrapText(subtitle, W, 9.2);
     p.lines(sublines, M, compact ? 135 : 146.2, 9.2, "regular", palette.muted, 12.5);
-    this.y = (compact ? 149 : 160) + (sublines.length - 1) * 12.5;
+    this.y = (compact ? 154 : this.data.mode === "student" ? 166 : 160) + (sublines.length - 1) * 12.5;
     this.pages.push({ section, sectionStarts: [section], commands: p.commands });
   }
 
@@ -135,27 +149,42 @@ class PageFlow {
   }
 
   heading(title: string, note = "", gap = 0) {
-    // Keep at least a small following content block together with the heading.
-    this.ensure(gap + 55);
-    const p = new Paint();
-    const roomy=this.data.mode==="student"&&this.comfortable;
-    p.rect(M, 0, 4, roomy?19:17, palette.gold, undefined, 1.5);
-    p.text(title, M + 11, roomy?14:12, roomy?12:11, "bold");
-    p.text(note, RIGHT, roomy?13:10.6, roomy?8:7.6, "regular", palette.muted, "right");
-    p.line(M, roomy?24:21, W);
-    this.add(p.block(roomy?34:30), gap);
+    const live=this.data.mode==="student", roomy=live&&this.comfortable;
+    const spacing=live?Math.max(gap,SUBSECTION_GAP):gap;
+    const p = new Paint(), titleSize=roomy?12:11, noteSize=roomy?8:7.6;
+    const noteWidth=note?Math.min(190,measureText(note,noteSize)+2):0;
+    const titleX=live?32:11;
+    const titleWidth=W-titleX-noteWidth-(note?16:0);
+    const titleLines=wrapText(title,titleWidth,titleSize,"bold");
+    const noteLines=note?wrapText(note,noteWidth,noteSize):[];
+    const titleLeading=titleSize+3, noteLeading=noteSize+3;
+    const firstBaseline=roomy?14:12;
+    const ruleY=Math.max(roomy?24:21,firstBaseline+(titleLines.length-1)*titleLeading+9,firstBaseline+(noteLines.length-1)*noteLeading+7);
+    const height=ruleY+(live?11:roomy?10:9);
+    // Reserve the title and the first meaningful content area together.
+    this.ensure(spacing+height+(live?30:25));
+    p.rect(M,0,4,Math.max(roomy?19:17,ruleY-5),palette.gold,undefined,1.5);
+    if(live)p.icon(subsectionIcon(title),M+11,firstBaseline-11,13,palette.teal);
+    p.lines(titleLines,M+titleX,firstBaseline,titleSize,"bold",palette.ink,titleLeading);
+    noteLines.forEach((line,i)=>p.text(line,RIGHT,firstBaseline-1+i*noteLeading,noteSize,"regular",palette.muted,"right"));
+    p.line(M,ruleY,W);
+    this.add(p.block(height),spacing);
   }
 
-  // Avoid a largely empty continuation page followed by another forced
-  // section break. Keep the original full page header on new sheets.
+  // Make an unmistakable visual break even on continuation sheets. Never
+  // reduce the gap to squeeze a major section into the previous page.
   liveSection(section: "community"|"roadmap", minSpace: number) {
-    if (BOTTOM-this.y<minSpace) { this.start(section); return; }
+    const titleSize=21, titleBaseline=39;
+    const headingHeight=titleBaseline+SECTION_HEADING_BOTTOM;
+    const required=Math.max(minSpace,SECTION_GAP+headingHeight+100);
+    if (BOTTOM-this.y<required) { this.start(section); return; }
     this.section=section;
     const p=new Paint(),h=headings[section];
     p.line(M,0,W);
-    p.text(h.kicker,M,12,8,"bold",palette.gold);
-    p.text(h.title,M,this.comfortable?35:32,this.comfortable?21:19,"display",palette.teal);
-    this.add(p.block(this.comfortable?45:39),this.comfortable?11:8);
+    p.text(h.kicker,M,17,8,"bold",palette.gold);
+    p.icon(section==="community"?"people":"route",M,titleBaseline-18,18,palette.teal);
+    p.text(h.title,M+27,titleBaseline,titleSize,"display",palette.teal);
+    this.add(p.block(headingHeight),SECTION_GAP);
     const page=this.pages.at(-1)!;
     if(!page.sectionStarts.includes(section))page.sectionStarts.push(section);
   }
@@ -278,7 +307,7 @@ function liveAssessmentCards(flow: PageFlow, assessments: DepartmentAssessment[]
         p.rect(x,y,w,4,palette.track,undefined,2);
         if(score!==undefined&&score>0)p.rect(x,y,w*score/100,4,style.accent,undefined,2);
       }
-      flow.add(p.block(height),index||off?4:0);
+      flow.add(p.block(height),index||off?8:0);
     }
   });
 }
@@ -398,7 +427,7 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
     if (remarks.length) {
       // Full-width, compact feedback bands avoid wasting height beside longer
       // remarks. Every submitted word is retained; long comments flow intact.
-      flow.ensure(121);
+      flow.ensure(125);
       flow.heading("Teacher remarks & next steps", "", 8);
       for (const e of remarks) {
         // Keep all words and paragraph breaks, but avoid a full blank
@@ -406,11 +435,11 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
         const long = e.remarks!.length > 450;
         const size = flow.comfortable ? (long?9.4:9.6) : (long?9:9.2);
         const leading = flow.comfortable ? (long?13.4:13.6) : (long?12.2:12.5);
-        const style=departmentStyle(e.department), gap=flow.comfortable?13:10, pad=flow.comfortable?15:13;
+        const style=departmentStyle(e.department), gap=flow.comfortable?15:13, pad=flow.comfortable?15:13;
         const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
         let offset=0;
         while(offset<lines.length) {
-          const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-2,flow.comfortable?10:9.2,"bold");
+          const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-22,flow.comfortable?10:9.6,"bold");
           const top=(flow.comfortable?23:18)+title.length*11.7;
           const bottom=flow.comfortable?7:4;
           const minimum=Math.min(3,lines.length-offset);
@@ -422,7 +451,8 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
           const p=new Paint();
           p.rect(M,0,W,height,style.background,palette.border,5);
           p.rect(M,0,3,height,style.accent);
-          p.lines(title,M+pad,flow.comfortable?17:14,flow.comfortable?10:9.6,"bold",style.accent,11.7);
+          p.icon(departmentIcon(e.department),M+pad,flow.comfortable?7:4,13,style.accent);
+          p.lines(title,M+pad+20,flow.comfortable?17:14,flow.comfortable?10:9.6,"bold",style.accent,11.7);
           p.lines(chunk,M+pad,top-1,size,"regular",palette.ink,leading);
           flow.add(p.block(height),gap);
           offset+=chunk.length;
@@ -441,16 +471,20 @@ function metricCards(flow: PageFlow, metrics: { label: string; value: string; no
   const cardWidth = (W - 9 * (metrics.length-1)) / metrics.length;
   const notes = metrics.map(m => wrapText(m.note, cardWidth - 22, 7.7));
   const values = metrics.map(m => wrapText(m.value, cardWidth - 22, m.value === "Not recorded" ? 12 : 23, "bold"));
-  const height = Math.max(flow.comfortable?84:77, ...notes.map((lines, i) => 47 + (values[i].length - 1) * 28 + lines.length * 10.6 + 8));
+  const live=flow.data.mode==="student";
+  const labels=metrics.map(m=>wrapText(m.label,cardWidth-(live?42:22),8,"bold"));
+  const labelExtra=Math.max(0,...labels.map(l=>(l.length-1)*10));
+  const height = labelExtra+Math.max(flow.comfortable?84:77, ...notes.map((lines, i) => 47 + (values[i].length - 1) * 28 + lines.length * 10.6 + 8));
   const p = new Paint();
   metrics.forEach((metric, i) => {
     const x = M + (cardWidth + 9) * i;
     const fill=metric.label==="QABILA CREDITS"?palette.cream:metric.label==="CHARACTER BADGES"?palette.paleTeal:palette.offWhite;
     p.rect(x, 0, cardWidth, height, fill, palette.border, 7);
     if(flow.data.mode==="student")p.rect(x+11,4,25,2,i===0?palette.gold:palette.teal,undefined,1);
-    p.text(metric.label, x + 11, 16, 8, "bold", palette.muted);
-    p.lines(values[i], x + 11, 43, metric.value === "Not recorded" ? 12 : 23, "bold", palette.ink, 28);
-    p.lines(notes[i], x + 11, 57.7 + (values[i].length - 1) * 28, 7.7, "regular", palette.muted, 10.6);
+    if(live)p.icon(metric.label==="QABILA CREDITS"?"people":"award",x+cardWidth-25,8,14,palette.teal);
+    p.lines(labels[i], x + 11, 16, 8, "bold", palette.muted,10);
+    p.lines(values[i], x + 11, 43+labelExtra, metric.value === "Not recorded" ? 12 : 23, "bold", palette.ink, 28);
+    p.lines(notes[i], x + 11, 57.7 + labelExtra + (values[i].length - 1) * 28, 7.7, "regular", palette.muted, 10.6);
   });
   flow.add(p.block(height), 11);
 }
@@ -463,7 +497,7 @@ function contributionBreakdown(flow: PageFlow, community: NonNullable<StudentRep
     const size=flow.comfortable?8.7:8.4;
     let legend=0;
     for(let i=0;i<rows.length;i+=2)legend+=Math.max(flow.comfortable?23:20,...rows.slice(i,i+2).map(row=>wrapText(row.label,W/2-65,size).length*12+4));
-    const required=14+(flow.comfortable?34:30)+16+legend;
+    const required=SUBSECTION_GAP+(flow.comfortable?38:35)+16+legend;
     if(required<=BOTTOM-160)flow.ensure(required);
   }
   flow.heading("Contribution breakdown", "Term credits • no double-counting", 14);
@@ -617,22 +651,62 @@ function liveBadgeChips(flow: PageFlow, titles: string[]) {
 
 /** Side-by-side, factual tracker summaries always show only recorded values.
  * No tracker completion score, grade or unrecorded day enters a chart. */
-function liveTrackerPanels(flow: PageFlow, rows: {cells:string[];minHeight?:number}[]) {
-  if(!rows.length)return;
-  const cw=(W-10*(rows.length-1))/rows.length, size=9.8,leading=14;
-  const lines=rows.map(row=>wrapText(row.cells[1],cw-24,size));
-  const longest=Math.max(...lines.map(x=>x.length));
-  for(let off=0;off<longest;off+=24){
-    const p=new Paint(),chunks=lines.map(x=>x.slice(off,off+24));
-    const height=Math.max(68,38+Math.max(...chunks.map(x=>x.length))*leading);
-    rows.forEach((row,i)=>{
-      const x=M+i*(cw+10);
-      p.rect(x,0,cw,height,i===0?palette.paleTeal:palette.offWhite,palette.border,6);
-      p.text(row.cells[0]+(off?" (continued)":""),x+12,18,10.8,"bold",palette.teal);
-      p.line(x+12,25,cw-24);
-      p.lines(chunks[i],x+12,39,size,"regular",palette.ink,leading);
+function liveTrackerPanels(flow: PageFlow, trackers: {title:string; icon:ReportIcon; days?:number; points?:number; details:string[]; prayers?:PrayerRecord[]}[]) {
+  if(!trackers.length)return;
+  const gap=12, cw=(W-gap*(trackers.length-1))/trackers.length, pad=12;
+  const size=flow.comfortable?9.2:8.8, leading=flow.comfortable?12.5:11.8;
+  const details=trackers.map(t=>t.details.flatMap(d=>wrapText(d,cw-2*pad,size)));
+  const longest=Math.max(1,...details.map(d=>d.length));
+  for(let off=0;off<longest;off+=22){
+    const p=new Paint(), chunks=details.map(d=>d.slice(off,off+22));
+    const top=off?32:62;
+    const isLast=off+22>=longest;
+    const prayerWidth=(cw-2*pad)/5;
+    const grids=trackers.map(t=>isLast?(t.prayers??[]).reduce<{label:string[];value:string[]}[][]>((rows,prayer,i)=>{
+      const group=Math.floor(i/5);if(!rows[group])rows[group]=[];
+      rows[group].push({label:wrapText(prayer.prayer,prayerWidth-4,7.4),value:wrapText(number(prayer.markedComplete)+"/"+number(prayer.recorded),prayerWidth-4,8.2,"bold")});return rows;
+    },[]):[]);
+    const rowHeight=(row:{label:string[];value:string[]}[])=>Math.max(...row.map(cell=>cell.label.length*9+cell.value.length*10+4));
+    const gridsHeight=grids.map(rows=>rows.length?4+rows.reduce((sum,row)=>sum+rowHeight(row),0):0);
+    const height=top+Math.max(...chunks.map((c,i)=>c.length*leading+gridsHeight[i]))+7;
+    trackers.forEach((t,i)=>{
+      const x=M+i*(cw+gap), accent=t.icon==="sun"?palette.gold:palette.teal;
+      p.rect(x,0,cw,height,t.icon==="sun"?palette.cream:palette.paleTeal,palette.border,7);
+      p.icon(t.icon,x+pad,8,15,accent);
+      p.text(t.title+(off?" (continued)":""),x+pad+22,20,10.6,"bold",palette.teal);
+      if(!off){
+        const counts=[{label:"Days recorded",value:t.days},{label:"Recorded points",value:t.points}].filter(m=>m.value!==undefined);
+        const colW=(cw-2*pad)/Math.max(counts.length,1);
+        counts.forEach((m,j)=>{
+          const dx=x+pad+j*colW, val=number(m.value);
+          let valueSize=18;
+          while(measureText(val,valueSize,"bold")>colW-6&&valueSize>9)valueSize-=1;
+          p.text(val,dx,39,valueSize,"bold",palette.ink);
+          p.text(m.label,dx,50,7.8,"regular",palette.muted);
+          if(j)p.rect(dx-7,26,.6,25,palette.border);
+        });
+        p.line(x+pad,55,cw-2*pad);
+      }
+      p.lines(chunks[i],x+pad,top+2,size,"regular",palette.ink,leading);
+      let gy=top+chunks[i].length*leading+3;
+      for(const row of grids[i]){
+        const rh=rowHeight(row);
+        row.forEach((cell,j)=>{
+          const cx=x+pad+j*prayerWidth;
+          p.rect(cx+1,gy,prayerWidth-2,rh-2,palette.white,undefined,3);
+          const center=cx+prayerWidth/2;
+          cell.label.forEach((label,l)=>p.text(label,center,gy+9+l*9,7.4,"regular",palette.muted,"center"));
+          cell.value.forEach((value,l)=>p.text(value,center,gy+cell.label.length*9+9+l*10,8.2,"bold",palette.ink,"center"));
+        });
+        gy+=rh;
+      }
     });
-    flow.add(p.block(height),off?5:0);
+    if(!off){
+      // Keep both summaries, their heading and the explanatory note together.
+      flow.ensure(SUBSECTION_GAP+34+height+22);
+      flow.heading("Habit tracker records","Submitted entries only",12);
+    }
+    flow.add(p.block(height),off?6:0);
   }
 }
 
@@ -647,7 +721,7 @@ function liveRecognitionCard(flow: PageFlow, award: Recognition, family=false) {
     p.rect(M,0,3,height,palette.gold);
     p.lines(title,M+12,14,10,"bold",palette.teal,12.5);
     p.lines(chunk,M+12,top,size,"regular",palette.ink,leading);
-    flow.add(p.block(height),6);
+    flow.add(p.block(height),10);
   }
 }
 
@@ -656,7 +730,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   if (!c) return;
   const s=c.sunnah, f=c.fardh;
   const hasS=!!s && [s.recordedDays,s.markedComplete,s.recordedPoints,s.submissionCredit,s.taskCredit].some(n=>n!==undefined);
-  const hasF=!!f && [f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined);
+  const hasF=!!f && ([f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined)||!!f.prayers?.length);
   const hasParticipation = c.participation && [c.participation.qabilaChatDays,c.participation.communityChatDays,c.participation.classEvents,c.participation.otherRecorded].some(v=>v!==undefined);
   if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {return;}
   if(flow.pages.length===1 && (flow.y>420 || BOTTOM-flow.y<350)) flow.start("community");
@@ -668,7 +742,8 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     const height=Math.max(flow.comfortable?56:48,28+Math.max(c.qabilaName?name.length*16:0,c.role?roles.length*14:0));
     p.rect(M,0,W,height,palette.paleTeal,palette.border,6);
     if(c.qabilaName){
-      p.text("QABILA",M+12,15,8,"bold",palette.muted);
+      p.icon("people",M+12,5,13,palette.teal);
+      p.text("QABILA",M+31,15,8,"bold",palette.muted);
       p.lines(name,M+12,32,flow.comfortable?14:13,"bold",palette.teal,16);
     }
     if(c.role){
@@ -687,27 +762,20 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   if(c.contributions?.length) contributionBreakdown(flow,c);
 
   if(hasS||hasF) {
-    flow.ensure(83);
-    flow.heading("Habit tracker records","Submitted entries only",12);
-    const rows:{cells:string[];minHeight?:number}[]=[];
-    const tracker=(title:string,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
+    const panels:Parameters<typeof liveTrackerPanels>[1]=[];
+    const tracker=(title:string,icon:ReportIcon,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
       const details:string[]=[];
-      const activity=[t.recordedDays!==undefined?number(t.recordedDays)+" days recorded":"",t.recordedPoints!==undefined?number(t.recordedPoints)+" recorded points":""].filter(Boolean);
-      if(activity.length)details.push(activity.join(" | "));
       const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
       if(ratio)details.push(number(ratio.numerator)+" / "+number(ratio.denominator)+" marked complete on recorded entries");
       const credit=["submissionCredit" in t && t.submissionCredit!==undefined?"Submission credit: "+number(t.submissionCredit):"","taskCredit" in t && t.taskCredit!==undefined?"Task credit: "+number(t.taskCredit):""].filter(Boolean);
-      if(credit.length)details.push(credit.join(" | "));
-      if("prayers" in t && t.prayers?.length) details.push(t.prayers.map(p=>p.prayer+" "+number(p.markedComplete)+"/"+number(p.recorded)).join(" • "));
-      if(details.length)rows.push({cells:[title,details.join("\n")],minHeight:33});
+      if(credit.length)details.push(credit.join("  |  "));
+      const prayers="prayers" in t?t.prayers:undefined;
+      if(t.recordedDays!==undefined||t.recordedPoints!==undefined||details.length||prayers?.length)panels.push({title,icon,days:t.recordedDays,points:t.recordedPoints,details,prayers});
     };
-    if(hasS)tracker("Sunnah tracker",s!);
-    if(hasF)tracker("Fardh tracker",f!);
-    if(rows.length) {
-      if(flow.comfortable)liveTrackerPanels(flow,rows);
-      else table(flow,["Tracker","Recorded activity"],[124,W-124],rows);
-    }
-    paragraph(flow,"Tracker records are self/family-reported. Missing entries do not mean a missed prayer or lack of effort.",8,palette.muted,4);
+    if(hasS)tracker("Sunnah tracker","sun",s!);
+    if(hasF)tracker("Fardh tracker","clock",f!);
+    liveTrackerPanels(flow,panels);
+    paragraph(flow,"Tracker records are self/family-reported. Missing entries do not mean a missed prayer or lack of effort.",8,palette.muted,7);
   }
 
   if(c.badges?.length||c.weeklyRecognition?.length||c.linkedFamilyRecognition?.length) {
@@ -790,11 +858,9 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   const packLabels=data.includedPackLabels??[];
   const planner=data.communityPlanner??[];
   if(!roadmaps.length&&!packLabels.length&&!planner.length)return;
-  // Give the curriculum overview a dedicated third page when there is a full
-  // academic and community section. Sparse reports and continuation pages flow
-  // naturally rather than generating an empty or artificially padded sheet.
-  if(flow.pages.length===2 && flow.section==="community" && flow.y>485) flow.start("roadmap");
-  else flow.liveSection("roadmap",235);
+  // Major sections flow into the remaining space only with a generous gap
+  // and at least one complete roadmap card.
+  flow.liveSection("roadmap",215);
   const accents:Record<string,string>={arabic:palette.gold,seerah:palette.teal,"life-skills":"#527566"};
   const tight=flow.y>200&&!flow.comfortable;
   const size=flow.comfortable?10.1:tight?9.2:9.4, leading=flow.comfortable?14:tight?12.5:13;
@@ -803,7 +869,7 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
     const cw=(W-24-(columns.length-1)*12)/columns.length;
     const lines=columns.map(c=>wrapText(c.value!,cw,size));
     const longest=Math.max(...lines.map(l=>l.length));
-    const title=wrapText(item.label + (item.assignedClass ? " | "+item.assignedClass : ""),W-24,tight?10:10.5,"bold");
+    const title=wrapText(item.label + (item.assignedClass ? " | "+item.assignedClass : ""),W-44,tight?10:10.5,"bold");
     for(let offset=0;offset<longest;offset+=26) {
       const chunks=lines.map(l=>l.slice(offset,offset+26));
       const top=(tight?12:17)+title.length*13;
@@ -811,7 +877,8 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
       const p=new Paint(), accent=accents[item.department]??palette.teal;
       p.rect(M,0,W,height,palette.white,palette.border,6);
       p.rect(M,0,4,height,accent);
-      p.lines(title,M+12,tight?13:17,tight?10:10.5,"bold",accent,13);
+      p.icon(departmentIcon(item.department),M+12,tight?3:7,13,accent);
+      p.lines(title,M+32,tight?13:17,tight?10:10.5,"bold",accent,13);
       if(columns.length===2)p.rect(M+12+cw+6,top-6,.6,height-top,palette.border);
       columns.forEach((col,j)=>{
         const x=M+12+j*(cw+12);
@@ -829,12 +896,12 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
     const plannerLines=planner.slice(0,3).map(item=>wrapText(item.topic,cw-22,plannerSize));
     const firstHeight=Math.max(...plannerLines.map(l=>l.length*plannerLeading+42));
     const firstNote=planner.length<=3&&data.closingNote?wrapText(data.closingNote,W,9).length*12.3+12:0;
-    flow.ensure(30+firstHeight+firstNote+13);
+    flow.ensure(SUBSECTION_GAP+40+firstHeight+firstNote+5);
     flow.heading("Community Building | planned focus",data.plannerPeriod??"",8);
     for(let i=0;i<planner.length;i+=3) {
       const entries=planner.slice(i,i+3), lines=entries.map(item=>wrapText(item.topic,cw-22,plannerSize));
       const height=Math.max(...lines.map(l=>l.length*plannerLeading+42)), p=new Paint();
-      entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.rect(x+11,4,21,2,palette.gold,undefined,1);p.text(item.month,x+11,17,8.7,"bold",palette.teal);p.lines(lines[j],x+11,34,plannerSize,"regular",palette.ink,plannerLeading);});
+      entries.forEach((item,j)=>{const x=M+j*(cw+8);p.rect(x,0,cw,height,palette.cream,palette.border,5);p.rect(x+11,4,21,2,palette.gold,undefined,1);p.icon("calendar",x+11,8,12,palette.teal);p.text(item.month,x+29,17,8.7,"bold",palette.teal);p.lines(lines[j],x+11,34,plannerSize,"regular",palette.ink,plannerLeading);});
       const last=i+3>=planner.length, note=last&&data.closingNote?wrapText(data.closingNote,W,9):[];
       if(note.length)p.lines(note,M,height+15,9,"regular",palette.teal,12.3);
       flow.add(p.block(height+(note.length?note.length*12.3+12:0)),5);
@@ -875,7 +942,7 @@ export function layoutStudentReport(data: StudentReportData, appendedPageCount =
   // each sheet and ample font sizes. Never shrink a whole section merely
   // to shave a few points from its total height.
   const cost=(option:typeof options[number])=>{
-    const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"?c.y+c.height:c.y)));
+    const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"||c.type==="icon"?c.y+c.height:c.y)));
     return blanks.reduce((sum,blank,i)=>sum+blank*blank*(i===blanks.length-1?.45:1),0)
       +option.variant.filter(v=>!v).length*4500;
   };
