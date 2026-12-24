@@ -76,8 +76,8 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
       </form>
     </section>
     <section className={panel}>
-      <h2 className="text-xl font-bold">Departmental pack checklist</h2>
-      <p className="text-sm text-slate-600">Upload approved class-level reports and planners once for the term. Matching source pages are appended to private drafts. Never upload named individual assessment sheets.</p>
+      <h2 className="text-xl font-bold">Departmental print files</h2>
+      <p className="text-sm text-slate-600">Upload approved class-level reports and planners once for the term. Matching reports and planners are offered as separate A4 print files alongside each individual report. Never upload named individual assessment sheets.</p>
       <div className="grid gap-3 sm:grid-cols-2">{reportPacks.map(pack => {
         const document=workspace.documents.find(row=>row.packKey===pack.key);
         return <form key={pack.key} action={path+"/documents"} method="post" encType="multipart/form-data" className="space-y-2 rounded-xl border p-3">
