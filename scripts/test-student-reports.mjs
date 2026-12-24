@@ -262,4 +262,6 @@ test('three-department student preview handles long and short teacher remarks an
   data.evaluations.forEach((item,i)=>item.remarks=i===1?'A detailed reflection on progress. '.repeat(180)+'LONG_END':'Short teacher review '+i);
   data.includedPackLabels=['Class report','Planner'];data.draftWarnings=['INTERNAL'];
   const pages=layoutStudentReport(data),text=body(pages);assert.ok(text.includes('LONG_END'));assert.ok(text.includes('Short teacher review 0'));assert.ok(text.includes('Short teacher review 2'));assert.ok(!text.includes('INTERNAL'));checkGeometry(pages);
+  const firstRemarks=pages.find(p=>p.commands.some(c=>c.type==='text'&&c.text==='Teacher remarks & next steps'));
+  assert.ok(firstRemarks.commands.some(c=>c.type==='text'&&c.text.includes('Short teacher review')),'heading stays with its first cards');
 });
