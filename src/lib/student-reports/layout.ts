@@ -342,8 +342,6 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
     }
     const remarks = evaluations.filter(e => e.remarks?.trim());
     if (remarks.length) {
-      flow.ensure(102);
-      flow.heading("Teacher remarks & next steps", "", 10);
       const size = 9, leading = 12.2, gap = 8, half = (W-gap)/2;
       const label = (e: TeacherEvaluation, continued = false) => e.departmentLabel + (continued ? " • Continued" : "");
       function card(p: Paint, e: TeacherEvaluation, x: number, width: number, lines: string[], height: number, continued = false) {
@@ -359,6 +357,10 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
       // Pair shorter reviews regardless of which teacher wrote the long review.
       // Maintain department order for the matrix, and label each card explicitly.
       const short = remarks.filter(e => wrapText(e.remarks!, half-24, size).length <= 9);
+      const firstCardHeight=short.length>=2 ? Math.max(...short.slice(0,2).map(e=>header(e,half)+wrapText(e.remarks!,half-24,size).length*leading))
+        : header(remarks[0],W)+Math.min(4,wrapText(remarks[0].remarks!,W-24,size).length)*leading;
+      flow.ensure(firstCardHeight+45);
+      flow.heading("Teacher remarks & next steps", "", 10);
       const used = new Set<TeacherEvaluation>();
       for (let i=0; i+1<short.length; i+=2) {
         const entries=short.slice(i,i+2), lines=entries.map(e=>wrapText(e.remarks!,half-24,size));
