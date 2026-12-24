@@ -110,8 +110,8 @@ class PageFlow {
     }
     p.line(M, 72, W);
     p.text(h.kicker + (continued ? " • CONTINUED" : ""), M, 91, 8, "bold", palette.gold);
-    const compact = this.data.mode === "student" && !this.comfortable;
-    p.text(h.title, M, compact ? 115 : 124, 25, "display");
+    const compact = this.data.mode === "student" && (!this.comfortable || continued);
+    p.text(h.title, M, compact ? 115 : 124, continued ? 21 : 25, "display");
     const subtitle = h.subtitle + (section === "academic" && this.data.mode === "demonstration" ? " | Illustrative data only" : "");
     const sublines = wrapText(subtitle, W, 9.2);
     p.lines(sublines, M, compact ? 135 : 146.2, 9.2, "regular", palette.muted, 12.5);
@@ -177,7 +177,7 @@ class PageFlow {
 // across continuation rows and the header is repeated on every overflow page.
 function table(flow: PageFlow, headers: string[], widths: number[], rows: { cells: string[]; minHeight?: number }[], accents?: string[]) {
   const roomy=flow.comfortable;
-  const padding = roomy?9:8, size = roomy?9.1:8.6, leading = roomy?12.7:11.8;
+  const padding = roomy?9:8, size = roomy?9.1:8.9, leading = roomy?12.7:12.1;
   const h = new Paint();
   const headLines = headers.map((label, i) => wrapText(label, widths[i] - padding * 2, 7.8, "bold"));
   const headerHeight = Math.max(23, (roomy?15:12) + Math.max(...headLines.map(lines => lines.length)) * 10.6);
@@ -252,7 +252,7 @@ function assessmentText(item: DepartmentAssessment) {
 function liveAssessmentCards(flow: PageFlow, assessments: DepartmentAssessment[]) {
   flow.heading("Academic assessment", "Verified recorded results", 9);
   const roomy=flow.comfortable, labelW=132, resultW=138, pad=roomy?11:9;
-  const size=roomy?9.3:8.6, leading=roomy?13:11.6;
+  const size=roomy?9.3:9, leading=roomy?13:12;
   assessments.forEach((item,index)=>{
     const style=departmentStyle(item.department);
     const ratio=recordedRatio(item.obtainedMarks,item.maximumMarks);
@@ -398,29 +398,31 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
     if (remarks.length) {
       // Full-width, compact feedback bands avoid wasting height beside longer
       // remarks. Every submitted word is retained; long comments flow intact.
-      flow.ensure(76);
+      flow.ensure(121);
       flow.heading("Teacher remarks & next steps", "", 8);
       for (const e of remarks) {
         // Keep all words and paragraph breaks, but avoid a full blank
         // line between paragraphs in longer comments.
         const long = e.remarks!.length > 450;
-        const size = flow.comfortable ? (long?9.2:9.6) : (long?8.6:9);
-        const leading = flow.comfortable ? (long?13.2:13.6) : (long?11.4:11.9);
-        const style=departmentStyle(e.department), gap=flow.comfortable?13:8, pad=flow.comfortable?15:11;
+        const size = flow.comfortable ? (long?9.4:9.6) : (long?9:9.2);
+        const leading = flow.comfortable ? (long?13.4:13.6) : (long?12.2:12.5);
+        const style=departmentStyle(e.department), gap=flow.comfortable?13:10, pad=flow.comfortable?15:13;
         const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
         let offset=0;
         while(offset<lines.length) {
           const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-2,flow.comfortable?10:9.2,"bold");
-          const top=(flow.comfortable?23:14)+title.length*11.7;
-          const bottom=flow.comfortable?7:0;
+          const top=(flow.comfortable?23:18)+title.length*11.7;
+          const bottom=flow.comfortable?7:4;
           const minimum=Math.min(3,lines.length-offset);
           if(BOTTOM-flow.y<top+minimum*leading+gap+bottom+4)flow.start("academic",true);
-          const capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading));
+          let capacity=Math.min(40,Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading)));
+          const trailing=lines.length-offset-capacity;
+          if(trailing>0&&trailing<3&&capacity>5)capacity-=3-trailing;
           const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading+bottom;
           const p=new Paint();
           p.rect(M,0,W,height,style.background,palette.border,5);
           p.rect(M,0,3,height,style.accent);
-          p.lines(title,M+pad,flow.comfortable?17:12,flow.comfortable?10:9.2,"bold",style.accent,11.7);
+          p.lines(title,M+pad,flow.comfortable?17:14,flow.comfortable?10:9.6,"bold",style.accent,11.7);
           p.lines(chunk,M+pad,top-1,size,"regular",palette.ink,leading);
           flow.add(p.block(height),gap);
           offset+=chunk.length;
@@ -454,8 +456,17 @@ function metricCards(flow: PageFlow, metrics: { label: string; value: string; no
 }
 
 function contributionBreakdown(flow: PageFlow, community: NonNullable<StudentReportData["community"]>) {
-  flow.heading("Contribution breakdown", "Term credits • no double-counting", 14);
   const rows = community.contributions;
+  // Keep a chart and its key on the same sheet when the whole group fits.
+  // The labels must not be separated from an otherwise meaningless bar.
+  if(flow.data.mode==="student"&&rows?.length){
+    const size=flow.comfortable?8.7:8.4;
+    let legend=0;
+    for(let i=0;i<rows.length;i+=2)legend+=Math.max(flow.comfortable?23:20,...rows.slice(i,i+2).map(row=>wrapText(row.label,W/2-65,size).length*12+4));
+    const required=14+(flow.comfortable?34:30)+16+legend;
+    if(required<=BOTTOM-160)flow.ensure(required);
+  }
+  flow.heading("Contribution breakdown", "Term credits • no double-counting", 14);
   if (!rows?.length) { paragraph(flow, "No categorized contribution records available.", 8.5); return; }
   const total = community.netPoints, sum = rows.reduce((a, b) => a + b.points, 0);
   if (total !== undefined && total > 0 && rows.every(r => Number.isFinite(r.points) && r.points >= 0) && Math.abs(sum - total) < 0.0001) {
@@ -467,12 +478,13 @@ function contributionBreakdown(flow: PageFlow, community: NonNullable<StudentRep
   }
   for (let i = 0; i < rows.length; i += 2) {
     const p = new Paint(), colW = W / 2, entries = rows.slice(i, i + 2);
-    const labels = entries.map(row => wrapText(row.label, colW - 65, 8.1));
-    const height = Math.max(flow.comfortable?21:18, ...labels.map(lines => lines.length * 11 + 3));
+    const size=flow.data.mode==="student"?(flow.comfortable?8.7:8.4):8.1;
+    const labels = entries.map(row => wrapText(row.label, colW - 65, size));
+    const height = Math.max(flow.comfortable?23:20, ...labels.map(lines => lines.length * 12 + 4));
     entries.forEach((row, j) => {
       const x = M + j * colW;
       p.rect(x, 3, 8, 8, palette.contribution[(i + j) % palette.contribution.length], undefined, 1.5);
-      p.lines(labels[j], x + 14, 8.1, 8.1);
+      p.lines(labels[j], x + 14, 9, size, "regular", palette.ink, 12);
       p.text(number(row.points), x + colW - 11, 8.4, 8.4, "bold", palette.ink, "right");
     });
     flow.add(p.block(height), i === 0 ? 7 : 0);
@@ -647,8 +659,8 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   const hasF=!!f && [f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined);
   const hasParticipation = c.participation && [c.participation.qabilaChatDays,c.participation.communityChatDays,c.participation.classEvents,c.participation.otherRecorded].some(v=>v!==undefined);
   if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {return;}
-  if(flow.pages.length===1) flow.start("community");
-  else flow.liveSection("community",175);
+  if(flow.pages.length===1 && (flow.y>420 || BOTTOM-flow.y<350)) flow.start("community");
+  else flow.liveSection("community",240);
   if (c.qabilaName || c.role) {
     const p=new Paint(), left=c.qabilaName&&c.role?W*.64:W, right=W-left;
     const name=wrapText(c.qabilaName??"",left-24,flow.comfortable?14:13,"bold");
@@ -717,7 +729,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
 
   if(hasParticipation) {
     const p=c.participation!;
-    labelledText(flow,"Participation",[p.qabilaChatDays!==undefined?number(p.qabilaChatDays)+" active Qabila chat days":"",p.classEvents!==undefined?number(p.classEvents)+" confirmed class participation sessions":"",p.communityChatDays!==undefined?number(p.communityChatDays)+" active community chat days":"",p.otherRecorded].filter(Boolean).join(" • "),{labelWidth:96,size:8.6,gap:6});
+    labelledText(flow,"Participation",[p.qabilaChatDays!==undefined?number(p.qabilaChatDays)+" active Qabila chat days":"",p.classEvents!==undefined?number(p.classEvents)+" confirmed class participation sessions":"",p.communityChatDays!==undefined?number(p.communityChatDays)+" active community chat days":"",p.otherRecorded].filter(Boolean).join(" • "),{labelWidth:96,size:9,gap:9});
   }
 }
 
@@ -781,11 +793,11 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   // Give the curriculum overview a dedicated third page when there is a full
   // academic and community section. Sparse reports and continuation pages flow
   // naturally rather than generating an empty or artificially padded sheet.
-  if(flow.pages.length===2 && flow.section==="community" && flow.y>300) flow.start("roadmap");
-  else flow.liveSection("roadmap",155);
+  if(flow.pages.length===2 && flow.section==="community" && flow.y>485) flow.start("roadmap");
+  else flow.liveSection("roadmap",235);
   const accents:Record<string,string>={arabic:palette.gold,seerah:palette.teal,"life-skills":"#527566"};
   const tight=flow.y>200&&!flow.comfortable;
-  const size=flow.comfortable?10.1:tight?8.8:9.4, leading=flow.comfortable?14:tight?11.4:13;
+  const size=flow.comfortable?10.1:tight?9.2:9.4, leading=flow.comfortable?14:tight?12.5:13;
   for(const item of roadmaps) {
     const columns=[{label:"THIS TERM",value:item.termOverview},{label:"NEXT TERM",value:item.nextTermOverview}].filter(c=>c.value);
     const cw=(W-24-(columns.length-1)*12)/columns.length;
@@ -807,7 +819,7 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
         p.text(col.label,x,top+2,8,"bold",col.label==="NEXT TERM"?accent:palette.muted);
         p.lines(chunks[j],x,top+(tight?13:17),size,"regular",palette.ink,leading);
       });
-      flow.add(p.block(height),flow.comfortable?12:tight?5:8);
+      flow.add(p.block(height),flow.comfortable?12:tight?9:10);
     }
   }
   if(packLabels.length) paragraph(flow,"Complete class learning reports and next-term planners are supplied as separate programme documents.",8.5,palette.teal,tight?5:9);
@@ -830,6 +842,7 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   } else if(data.closingNote) {
     const lines=wrapText(data.closingNote,W,9);
     if(BOTTOM-flow.y>=lines.length*12.3+10)paragraph(flow,data.closingNote,9,palette.teal,8);
+    else paragraph(flow,data.closingNote,9,palette.teal,4);
   }
 }
 
@@ -852,18 +865,19 @@ export function layoutStudentReport(data: StudentReportData, appendedPageCount =
   // Prefer generous spacing independently in each section. A long academic
   // review should not force the otherwise spacious community or roadmap
   // section into the densest style. Never drop words to meet a page target.
-  const spacious=build(true,true,true);
-  if(spacious.length<=3)return spacious;
-  const compact=build(false,false,false);
-  const limit=Math.max(3,compact.length);
-  if(spacious.length<=limit)return spacious;
   const variants:[boolean,boolean,boolean][]=[
-    [false,true,true],[true,true,false],[true,false,true],
-    [false,true,false],[false,false,true],[true,false,false],
+    [true,true,true],[false,true,true],[true,true,false],[true,false,true],
+    [false,true,false],[false,false,true],[true,false,false],[false,false,false],
   ];
-  for(const variant of variants){
-    const pages=build(...variant);
-    if(pages.length<=limit)return pages;
-  }
-  return compact;
+  const options=variants.map(variant=>({variant,pages:build(...variant)}));
+  const limit=Math.max(3,Math.min(...options.map(option=>option.pages.length)));
+  // Among layouts within the page budget, favour good body coverage on
+  // each sheet and ample font sizes. Never shrink a whole section merely
+  // to shave a few points from its total height.
+  const cost=(option:typeof options[number])=>{
+    const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"?c.y+c.height:c.y)));
+    return blanks.reduce((sum,blank,i)=>sum+blank*blank*(i===blanks.length-1?.45:1),0)
+      +option.variant.filter(v=>!v).length*4500;
+  };
+  return options.filter(option=>option.pages.length<=limit).sort((a,b)=>a.pages.length-b.pages.length||cost(a)-cost(b))[0].pages;
 }
