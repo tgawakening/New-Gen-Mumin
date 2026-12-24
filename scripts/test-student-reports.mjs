@@ -33,7 +33,7 @@ function checkGeometry(pages) {
     assert.ok(page.commands.some(c => c.type === 'text' && c.text === `${index + 1} / ${pages.length}`));
     for (const c of page.commands) {
       assert.ok(c.x >= -0.01 && c.y >= 0, JSON.stringify(c));
-      if (c.type === 'rect' || c.type === 'logo') {
+      if (c.type === 'rect' || c.type === 'logo' || c.type === 'icon') {
         assert.ok(c.x + c.width <= A4.width + 0.01 && c.y + c.height <= A4.height, JSON.stringify(c));
         assert.ok(c.y + c.height <= 785 || c.y === 0, JSON.stringify(c));
       } else if (c.type === 'text') {
@@ -310,7 +310,7 @@ test('separate document renderer preserves source pages, uses file pagination an
   assert.equal(out.getPageCount(),1);assert.ok(Math.abs(out.getPage(0).getWidth()-841.89)<.01);assert.ok(Math.abs(out.getPage(0).getHeight()-595.28)<.01);
   await assert.rejects(createDepartmentPrintPdf(await source.save(),{key:'x',label:'x',theme:'arabic',firstPage:2,lastPage:3}),/Invalid document page range/);
 });
-test('typical three-programme individual report keeps real overviews and omits empty statistics',()=>{
+test('three-programme report with extended feedback keeps real overviews and omits empty statistics',()=>{
   const d=structuredClone(demo);d.mode='student';d.draft=true;d.enrolledDepartments=['arabic','seerah','life-skills'];d.arabicPack='shared';
   d.assessments=[d.assessments[0],{department:'seerah',label:'Seerah'},{department:'life-skills',label:'Leadership'}];
   d.roadmaps=packModule.verifiedDepartmentOverviews(d,reviewedFiles);
@@ -319,7 +319,9 @@ test('typical three-programme individual report keeps real overviews and omits e
   d.communityPlanner=d.communityPlanner.slice(0,3);
   delete d.homework;delete d.community.linkedFamilyRecognition;
   const pages=layoutStudentReport(d),text=body(pages);checkGeometry(pages);
-  assert.equal(pages.length,3);
+  assert.ok(pages.length>=3&&pages.length<=4,'allow a continuation rather than compressing extended comments');
+  const short=structuredClone(d);short.evaluations[1].remarks='Thoughtful, encouraging and actively involved in class.';
+  assert.equal(layoutStudentReport(short).length,3,'short remarks retain the three-page format');
   for(const phrase of ['Books 3 and 4','24 planned sessions','First aid and emergency response','separate programme documents']) assert.ok(text.includes(phrase),phrase);
   for(const phrase of ['No record:','No homework submission activity recorded','No assessment recorded','linked Mum of the Week']) assert.ok(!text.includes(phrase),phrase);
 });
@@ -369,12 +371,57 @@ test('teacher remark panels retain comfortable visible gaps in printable reports
     for(let i=1;i<cards.length;i++){
       if(cards[i].y>cards[i-1].y){
         const gap=cards[i].y-cards[i-1].y-cards[i-1].height;
-        assert.ok(gap>=8-0.01,'remark cards should not touch: '+gap);
+        assert.ok(gap>=12-0.01,'remark cards should not touch: '+gap);
         adjacent++;
       }
     }
   }
   assert.ok(adjacent>0);
+});
+
+test('live tracker panels remain side by side, with factual counts and vector icons in every density',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;
+  d.evaluations[1].remarks='A long teacher remark. '.repeat(60);
+  d.community.sunnah={recordedDays:5,recordedPoints:275,submissionCredit:25,taskCredit:250};
+  d.community.fardh={recordedDays:2,recordedPoints:65,markedComplete:3,recordedOpportunities:10,prayers:['Fajr','Dhuhr','Asr','Maghrib','Isha'].map((prayer,i)=>({prayer,markedComplete:i===3?1:i===4?2:0,recorded:2}))};
+  const pages=layoutStudentReport(d);checkGeometry(pages);
+  const p=pages.find(p=>p.commands.some(c=>c.type==='text'&&c.text==='Habit tracker records'));
+  assert.ok(p);
+  const sun=p.commands.find(c=>c.type==='icon'&&c.name==='sun');
+  const clock=p.commands.find(c=>c.type==='icon'&&c.name==='clock');
+  assert.ok(sun&&clock&&sun.y===clock.y&&sun.x<clock.x,'the tracker cards share one row');
+  for(const t of ['5','275','2','65','Submission credit: 25 | Task credit: 250','3 / 10 marked complete on recorded entries','Fajr','Maghrib','Isha','0/2','1/2','2/2'])assert.ok(p.commands.some(c=>c.type==='text'&&c.text.includes(t)),t);
+  assert.ok(body(pages).includes('Missing entries do not mean a missed prayer or lack of effort.'));
+  assert.ok(!p.commands.some(c=>c.type==='text'&&c.text.includes('30%')));
+  assert.ok(pages.flatMap(p=>p.commands).some(c=>c.type==='icon'&&c.name==='book'));
+  const sparse=structuredClone(d);delete sparse.community.sunnah;
+  const sparsePages=layoutStudentReport(sparse);checkGeometry(sparsePages);
+  assert.ok(!sparsePages.flatMap(p=>p.commands).some(c=>c.type==='icon'&&c.name==='sun'));
+});
+
+test('in-page major section transitions have generous minimum gaps and headings clear of content',()=>{
+  let transitions=0;
+  for(const repeat of [1,4,8,12]){
+    const d=structuredClone(demo);d.mode='student';d.draft=true;
+    d.evaluations[1].remarks='Thoughtful, encouraging and actively involved in the classroom. '.repeat(repeat);
+    d.roadmaps=d.roadmaps.map(r=>({...r,termOverview:'Class learning overview.',nextTermOverview:'Next term learning overview.'}));
+    const pages=layoutStudentReport(d);checkGeometry(pages);
+    for(const page of pages){
+      const cmds=page.commands;
+      for(let i=0;i<cmds.length;i++){
+        const c=cmds[i];
+        if(c.type!=='text'||!['CHARACTER & COMMUNITY','DEPARTMENTAL ROADMAP'].includes(c.text)||c.y<155)continue;
+        const divider=cmds[i-1];assert.equal(divider.type,'line');
+        const bottom=Math.max(...cmds.slice(0,i-1).filter(c=>c.y>=130).map(c=>c.y+((c.type==='rect'||c.type==='icon'||c.type==='logo')?c.height:c.type==='text'?2:0)));
+        assert.ok(divider.y-bottom>=25,'minimum major section spacing: '+(divider.y-bottom));
+        const title=cmds[i+2];assert.equal(title.type,'text');
+        const next=Math.min(...cmds.slice(i+3).filter(c=>c.y<785).map(c=>c.y));
+        assert.ok(next-title.y>=22,'heading needs space before the next card');
+        transitions++;
+      }
+    }
+  }
+  assert.ok(transitions>0);
 });
 
 test('faculty decisions require acknowledgement or a specific adjustment request, and are version-specific',()=>{

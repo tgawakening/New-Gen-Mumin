@@ -13,6 +13,32 @@ const fonts: Record<Font, { file: string; family: string; style: "normal" | "bol
   display: { file: "GenMReportDisplay-Regular.ttf", family: "GenMReportDisplay", style: "normal", data: displayFont },
 };
 
+// Small, monochrome vector symbols. The surrounding text always supplies the
+// meaning, even when a report is printed in greyscale.
+function paintIcon(pdf: jsPDF,c: Extract<DrawCommand,{type:"icon"}>) {
+  const k=c.width/24;
+  const line=(...points:number[])=>{
+    for(let i=2;i<points.length;i+=2)pdf.line(c.x+points[i-2]*k,c.y+points[i-1]*k,c.x+points[i]*k,c.y+points[i+1]*k);
+  };
+  const circle=(x:number,y:number,r:number)=>pdf.circle(c.x+x*k,c.y+y*k,r*k,"S");
+  const rect=(x:number,y:number,w:number,h:number)=>pdf.roundedRect(c.x+x*k,c.y+y*k,w*k,h*k,1.5*k,1.5*k,"S");
+  pdf.setDrawColor(c.color);pdf.setLineWidth(Math.max(.65,k*1.7));
+  switch(c.name){
+    case "book":line(12,6,8,3,2,4,2,20,8,19,12,22,16,19,22,20,22,4,16,3,12,6,12,22);break;
+    case "history":circle(12,12,9);line(12,6,12,12,16,14);line(3,3,3,8,8,8);break;
+    case "compass":circle(12,12,10);line(16,7,14,14,7,17,10,10,16,7);break;
+    case "chart":line(3,3,3,21,22,21);line(7,17,7,12);line(12,17,12,8);line(17,17,17,5);break;
+    case "review":rect(3,3,18,15);line(7,18,7,22,12,18);line(7,8,17,8);line(7,13,15,13);break;
+    case "people":circle(12,6,3);circle(4.5,9,2.5);circle(19.5,9,2.5);line(6,21,6,16,9,13,15,13,18,16,18,21);line(1,19,1,15,4,13);line(23,19,23,15,20,13);break;
+    case "award":circle(12,9,6);line(8,14,6,22,12,19,18,22,16,14);break;
+    case "calendar":rect(3,5,18,16);line(3,10,21,10);line(8,2,8,7);line(16,2,16,7);line(7,15,10,18,16,13);break;
+    case "sun":circle(12,12,5);for(let i=0;i<8;i++){const a=i*Math.PI/4;line(12+Math.cos(a)*8,12+Math.sin(a)*8,12+Math.cos(a)*11,12+Math.sin(a)*11);}break;
+    case "clock":circle(12,12,10);line(12,5,12,12,17,15);break;
+    case "checklist":rect(4,2,16,20);line(7,8,9,10,13,6);line(14,9,17,9);line(7,15,9,17,13,13);line(14,16,17,16);break;
+    case "route":circle(4,5,2);circle(20,19,2);line(6,5,18,5,18,12,6,12,6,19,18,19);break;
+  }
+}
+
 function paint(pdf: jsPDF, command: DrawCommand) {
   switch (command.type) {
     case "text": {
@@ -36,6 +62,9 @@ function paint(pdf: jsPDF, command: DrawCommand) {
     case "line":
       pdf.setDrawColor(command.color); pdf.setLineWidth(0.65);
       pdf.line(command.x, command.y, command.x + command.width, command.y);
+      return;
+    case "icon":
+      paintIcon(pdf,command);
       return;
     case "logo":
       pdf.addImage("data:image/png;base64," + reportLogo, "PNG", command.x, command.y, command.width, command.height, "genm-logo");
