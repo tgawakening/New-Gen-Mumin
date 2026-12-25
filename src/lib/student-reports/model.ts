@@ -11,7 +11,16 @@ export type ReportStudent = {
   name: string;
   assignedArabicClass?: string;
   arabicClassId?: string;
+  avatar?: "boy" | "girl";
 };
+/** Use only consistent, explicitly recorded registration data. */
+export function reportStudentAvatar(genders: (string | null | undefined)[]): ReportStudent["avatar"] {
+  const values = genders.filter(g => g?.trim()).map(g => {
+    const value = g!.trim().toLowerCase();
+    return ["boy", "male", "m"].includes(value) ? "boy" : ["girl", "female", "f"].includes(value) ? "girl" : undefined;
+  });
+  return values.length && values.every(value => value === values[0]) ? values[0] : undefined;
+}
 export type ReportTerm = {
   id?: string;
   label: string;

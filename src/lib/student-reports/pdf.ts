@@ -2,6 +2,7 @@ import "server-only";
 import { jsPDF } from "jspdf";
 import { A4, layoutStudentReport, type DrawCommand, type Font } from "./layout";
 import { regularFont, boldFont, displayFont, reportLogo } from "./pdf-assets";
+import { reportAvatars } from "./report-avatars";
 import { unicodeFont } from "./pdf-unicode";
 import { printableText } from "./report-text";
 import type { StudentReportData } from "./model";
@@ -35,6 +36,10 @@ function paintIcon(pdf: jsPDF,c: Extract<DrawCommand,{type:"icon"}>) {
     case "sun":circle(12,12,5);for(let i=0;i<8;i++){const a=i*Math.PI/4;line(12+Math.cos(a)*8,12+Math.sin(a)*8,12+Math.cos(a)*11,12+Math.sin(a)*11);}break;
     case "clock":circle(12,12,10);line(12,5,12,12,17,15);break;
     case "checklist":rect(4,2,16,20);line(7,8,9,10,13,6);line(14,9,17,9);line(7,15,9,17,13,13);line(14,16,17,16);break;
+    case "person":circle(12,6,4);line(4,22,4,17,8,13,16,13,20,17,20,22);break;
+    case "heart":line(12,21,3,12,2,8,4,4,8,3,12,7,16,3,20,4,22,8,21,12,12,21);break;
+    case "growth":line(4,21,4,3);line(4,21,22,21);line(7,16,12,11,15,14,21,6);line(16,6,21,6,21,11);break;
+    case "info":circle(12,12,10);line(12,10,12,17);circle(12,6.5,.6);break;
     case "route":circle(4,5,2);circle(20,19,2);line(6,5,18,5,18,12,6,12,6,19,18,19);break;
   }
 }
@@ -65,6 +70,9 @@ function paint(pdf: jsPDF, command: DrawCommand) {
       return;
     case "icon":
       paintIcon(pdf,command);
+      return;
+    case "avatar":
+      pdf.addImage("data:image/png;base64," + reportAvatars[command.kind], "PNG", command.x, command.y, command.width, command.height, "genm-avatar-"+command.kind);
       return;
     case "logo":
       pdf.addImage("data:image/png;base64," + reportLogo, "PNG", command.x, command.y, command.width, command.height, "genm-logo");

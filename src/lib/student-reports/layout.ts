@@ -12,11 +12,12 @@ export const palette = {
   contribution: ["#b18434", "#37645f", "#88aca5", "#d7b56c", "#6b8675", "#536d7d", "#94886d", "#3e827d"],
 };
 export type Font = ReportFont;
-export type ReportIcon = "book" | "history" | "compass" | "chart" | "review" | "people" | "award" | "calendar" | "sun" | "clock" | "checklist" | "route";
+export type ReportIcon = "book" | "history" | "compass" | "chart" | "review" | "people" | "award" | "calendar" | "sun" | "clock" | "checklist" | "route" | "person" | "heart" | "growth" | "info";
 export type DrawCommand =
   | { type: "text"; x: number; y: number; text: string; size: number; font: Font; color: string }
   | { type: "rect"; x: number; y: number; width: number; height: number; fill: string; stroke?: string; radius?: number }
   | { type: "line"; x: number; y: number; width: number; color: string }
+  | { type: "avatar"; kind: "boy" | "girl"; x: number; y: number; width: number; height: number }
   | { type: "logo"; x: number; y: number; width: number; height: number }
   | { type: "icon"; name: ReportIcon; x: number; y: number; width: number; height: number; color: string };
 export type ReportSection = "academic" | "community" | "roadmap";
@@ -317,13 +318,63 @@ function homeworkText(evaluation: TeacherEvaluation) {
   return score === undefined ? "Not assessed" : `${percent(score)}\n${evaluation.homeworkBasis === "RECORDED_GRADES" ? "Recorded grades" : "Teacher rubric"}`;
 }
 
+/** A single aligned identity panel, with the assigned class integrated into
+ * the learner column. Dates wrap at the actual start/end boundary. */
+function liveIdentity(flow: PageFlow, data: StudentReportData) {
+  const p=new Paint(), pad=12, left=W*.52, right=W-left;
+  const avatar=data.student.avatar, mascotWidth=avatar?37:0, nameX=M+pad+mascotWidth;
+  const nameWidth=M+left-pad-nameX;
+  const name=wrapText(data.student.name,nameWidth,13.5,"bold");
+  const classLabel=data.student.assignedArabicClass&&(!data.enrolledDepartments||data.enrolledDepartments.includes("arabic"))?data.student.assignedArabicClass:undefined;
+  const classLines=classLabel?wrapText(classLabel,nameWidth,8.6):[];
+  const period=wrapText(data.term.reportingPeriod.replace(/\s+to\s+/i," to "),right-2*pad-17,8.8);
+  const departmentNames:Record<string,string>={arabic:"Arabic & Tajweed",seerah:"Seerah & Tarbiyah","life-skills":"Leadership & Life Skills"};
+  const names=data.enrolledDepartments ? data.enrolledDepartments.map(department=>({department,label:departmentNames[department]??data.roadmaps.find(r=>r.department===department)?.label??department})) : data.roadmaps;
+  const programmes=names.map(r=>({r,lines:wrapText(r.label,right-2*pad-21,9.2,"bold")}));
+  const leftHeight=30+name.length*16+(classLines.length?12+classLines.length*11:0);
+  const rightHeight=40+programmes.reduce((sum,v)=>sum+v.lines.length*11+6,0)+period.length*11;
+  const height=Math.max(88,leftHeight+8,rightHeight+8);
+  // Names and programme information have independently measured columns.
+  p.rect(M,0,W,height,palette.cream,palette.border,6);
+  p.rect(M,0,3,height,palette.gold);
+  p.rect(M+left,10,.65,height-20,palette.border);
+  if(avatar)p.commands.push({type:"avatar",kind:avatar,x:M+8,y:20,width:33,height:49.5});
+  else {p.icon("person",M+pad,9,11,palette.teal);}
+  p.text("STUDENT",avatar?nameX:M+pad+16,18,7.8,"bold",palette.muted);
+  p.lines(name,nameX,34,13.5,"bold",palette.ink,16);
+  let y=34+name.length*16;
+  if(classLines.length){
+    p.text("ARABIC CLASS",nameX,y,7.6,"bold",palette.muted);
+    p.lines(classLines,nameX,y+12,8.6,"regular",palette.teal,11);
+  }
+  const rx=M+left+pad;
+  p.text("PROGRAMMES",rx,18,7.8,"bold",palette.muted);
+  y=24;
+  for(const {r,lines} of programmes){
+    const style=departmentStyle(r.department);
+    p.icon(departmentIcon(r.department),rx,y,12,style.accent);
+    p.lines(lines,rx+17,y+10,9.2,"bold",palette.ink,11);
+    y+=lines.length*11+6;
+  }
+  p.icon("calendar",rx,y,11,palette.teal);
+  p.text("REPORTING PERIOD",rx+17,y+8,7.4,"bold",palette.muted);
+  p.lines(period,rx+17,y+19,8.8,"regular",palette.ink,11);
+  flow.add(p.block(height));
+}
+function liveMissingAssessment(flow:PageFlow) {
+  const p=new Paint();
+  p.rect(M,0,W,35,palette.offWhite,palette.border,5);
+  p.icon("info",M+11,10,14,palette.muted);
+  p.text("Academic assessment",M+32,14,9.3,"bold",palette.teal);
+  p.text("No verified academic assessment recorded for this term.",M+32,27,8.6,"regular",palette.muted);
+  flow.add(p.block(35),12);
+}
+
 function academicPage(flow: PageFlow, data: StudentReportData) {
   flow.start("academic");
-  const fields = data.mode === "student" ? [
-    ["STUDENT", data.student.name],
-    ["PROGRAMMES", data.roadmaps.map(section => section.label).join("\n")],
-    ["REPORTING PERIOD", data.term.reportingPeriod],
-  ] : [
+  if(data.mode==="student")liveIdentity(flow,data);
+  else {
+  const fields = [
     ["STUDENT", present(data.student.name)],
     [data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? "PROGRAMMES" : "ARABIC CLASS", data.enrolledDepartments && !data.enrolledDepartments.includes("arabic") ? data.roadmaps.map(section => section.label).join(", ") : present(data.student.assignedArabicClass)],
     ["REPORTING PERIOD", present(data.term.reportingPeriod)],
@@ -343,10 +394,8 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     flow.add(p.block(height), off ? 7 : 0);
   }
 
-  // Preparation checks belong to the authenticated admin page, never the report.
-  if (data.mode === "student" && data.student.assignedArabicClass) {
-    labelledText(flow, "Arabic class", data.student.assignedArabicClass, { size: 8.6, gap: 5, minHeight: 17 });
   }
+  // Preparation checks belong to the authenticated admin page, never the report.
   const assessments: DepartmentAssessment[] = data.mode === "student"
     ? data.assessments.filter(item => (!data.enrolledDepartments || data.enrolledDepartments.includes(item.department)) && (recordedRatio(item.obtainedMarks,item.maximumMarks)?.denominator || validPercentage(item.percentage) || item.qualitativeResult))
     : data.assessments.length ? data.assessments : [{ department: "unrecorded", label: "Not recorded" }];
@@ -358,7 +407,7 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
     })));
   }
   if (data.mode === "student") {
-    if (!assessments.length) paragraph(flow,"No verified academic assessment recorded for this term.",8.6,palette.muted,7);
+    if (!assessments.length) liveMissingAssessment(flow);
     liveTeacherReviews(flow, data);
     return;
   }
@@ -405,64 +454,186 @@ function academicPage(flow: PageFlow, data: StudentReportData) {
   paragraph(flow, "Progress is based on academic evidence and observed behaviour, not a combined rank.", 8, palette.muted, 2);
 }
 
-/** Live report: show only submitted evaluations. A compact comparison is followed
- * by balanced remark cards. Long remarks flow onto continuation pages intact. */
+// Match only the approved questionnaire wording. Unknown legacy text stays
+// neutral and unchanged. These colours categorise observations, not grades.
+const observationStyles = {
+  strong:{label:"Strong observation",ink:"#245347",fill:"#e8f3ec"},
+  positive:{label:"Positive",ink:"#31586d",fill:"#eaf2f6"},
+  developing:{label:"Developing",ink:"#76571d",fill:"#fbf1d9"},
+  support:{label:"Support needed",ink:"#804d47",fill:"#f7e9e5"},
+  neutral:{label:"Not observed / N/A",ink:"#555f64",fill:"#f1f2f1"},
+};
+const observationLevels:Record<string,keyof typeof observationStyles>={
+  "Consistently demonstrated":"strong","Excellent progress":"strong","Proactive and supportive":"strong","Excellent quality and effort":"strong",
+  "Usually demonstrated":"positive","Good progress":"positive","Actively participates":"positive","Good quality and effort":"positive",
+  "Still developing":"developing","Gradual progress":"developing","Participates occasionally":"developing","Satisfactory":"developing",
+  "Requires further guidance":"support","Requires further support":"support","Requires encouragement":"support","Requires improvement":"support",
+  "Insufficient observation":"neutral","Insufficient observation / Not applicable":"neutral","Insufficient records / Not applicable":"neutral",
+};
+const observationStyle=(value:string)=>observationStyles[observationLevels[value.trim()]??"neutral"];
+type EvaluationRow={label:string;icon:ReportIcon;values:string[];percentage?:boolean};
+
+function liveEvaluationMatrix(flow:PageFlow,entries:TeacherEvaluation[],rows:EvaluationRow[],continued:boolean) {
+  if(!rows.length)return;
+  const left=116, cw=(W-left)/entries.length, pad=7;
+  const size=flow.comfortable?9.2:9, leading=flow.comfortable?12.5:12;
+  const deptLines=entries.map(e=>wrapText(e.departmentLabel,cw-2*pad-16,8.7,"bold"));
+  const teacherLines=entries.map(e=>e.teacherName?wrapText(e.teacherName,cw-2*pad,8.1):[]);
+  const headHeight=Math.max(37,...deptLines.map((lines,i)=>11+lines.length*11+teacherLines[i].length*10.5+8));
+  const hp=new Paint();
+  hp.rect(M,0,left,headHeight,palette.teal);
+  hp.text("ASSESSMENT AREA",M+pad,20,8,"bold",palette.white);
+  entries.forEach((e,i)=>{
+    const x=M+left+i*cw,style=departmentStyle(e.department);
+    hp.rect(x,0,cw,headHeight,style.background,palette.border);
+    hp.rect(x,0,cw,3,style.accent);
+    hp.icon(departmentIcon(e.department),x+pad,8,12,style.accent);
+    hp.lines(deptLines[i],x+pad+16,17,8.7,"bold",palette.ink,11);
+    hp.lines(teacherLines[i],x+pad,17+deptLines[i].length*11,8.1,"regular",palette.muted,10.5);
+  });
+  const header=hp.block(headHeight);
+  const rowBlocks:Block[]=[];
+  for(const row of rows){
+    const labels=wrapText(row.label,left-2*pad-17,9,"bold");
+    const values=row.values.map(v=>wrapText(v||"Not provided",cw-2*pad-5,size,row.percentage?"bold":"regular"));
+    const longest=Math.max(labels.length,...values.map(v=>v.length));
+    for(let off=0;off<longest;off+=24){
+      const lc=labels.slice(off,off+24), chunks=values.map(v=>v.slice(off,off+24));
+      const count=Math.max(lc.length,...chunks.map(v=>v.length));
+      // Consistent baseline and vertically centred labels within each row.
+      const height=Math.max(flow.comfortable?32:25,count*leading+(flow.comfortable?12:6));
+      const p=new Paint();
+      p.rect(M,0,left,height,palette.offWhite,palette.border);
+      const ly=(height-lc.length*leading)/2+9.1;
+      if(!off)p.icon(row.icon,M+pad,ly-10,12,palette.teal);
+      p.lines(lc,M+pad+17,ly,9,"bold",palette.ink,leading);
+      chunks.forEach((lines,i)=>{
+        const x=M+left+i*cw,v=row.values[i],style=row.percentage?observationStyles.neutral:observationStyle(v);
+        p.rect(x,0,cw,height,palette.white,palette.border);
+        p.rect(x+3,3,cw-6,height-6,style.fill,undefined,3);
+        if(!row.percentage)p.rect(x+3,5,2,height-10,style.ink,undefined,1);
+        p.lines(lines,x+pad+2,(height-lines.length*leading)/2+9.1,size,row.percentage?"bold":"regular",style.ink,leading);
+      });
+      rowBlocks.push(p.block(height));
+    }
+  }
+  const lp=new Paint();
+  const styles=Object.values(observationStyles);
+  // Compact legend, whose words preserve meaning in greyscale.
+  const legendWidth=W/styles.length;
+  styles.forEach((style,i)=>{
+    const x=M+i*legendWidth;
+    lp.rect(x,3,7,7,style.ink,undefined,1.5);
+    lp.text(style.label,x+11,10,7.4,"regular",palette.ink);
+  });
+  const legend=lp.block(16);
+  flow.ensure(SUBSECTION_GAP+35+legend.height+4+header.height+rowBlocks[0].height);
+  flow.heading(continued?"Teacher evaluations (continued)":"Teacher evaluations","Colours show observations, not grades",10);
+  flow.add(legend);
+  flow.add(header,4);
+  for(const row of rowBlocks){
+    if(flow.y+row.height>BOTTOM){
+      flow.start("academic",true);
+      flow.heading("Teacher evaluations (continued)","Colours show observations, not grades",0);
+      flow.add(legend);flow.add(header,4);
+    }
+    flow.add(row);
+  }
+}
+
+function remarkBlock(e:TeacherEvaluation,size:number,leading:number,pad:number,lines?:string[],continued=false):Block {
+  const style=departmentStyle(e.department), titleSize=10;
+  const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(continued?" | Continued":""),W-2*pad-22,titleSize,"bold");
+  const content=lines??wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
+  const top=23+title.length*12, height=top+content.length*leading+6;
+  const p=new Paint();
+  p.rect(M,0,W,height,style.background,palette.border,5);
+  p.rect(M,0,3,height,style.accent);
+  p.icon(departmentIcon(e.department),M+pad,7,13,style.accent);
+  p.lines(title,M+pad+20,17,titleSize,"bold",style.accent,12);
+  p.lines(content,M+pad,top-1,size,"regular",palette.ink,leading);
+  return p.block(height);
+}
+
+/** Select a comfortable complete card first. Slight typography adjustments are
+ * preferable to a split; otherwise move the full card to a fresh A4 page. */
+function liveRemarks(flow:PageFlow,evaluations:TeacherEvaluation[]) {
+  const remarks=evaluations.filter(e=>e.remarks?.trim());
+  if(!remarks.length)return;
+  const gap=13, headingSpace=50, maxCard=BOTTOM-135-headingSpace-3;
+  const variants=(e:TeacherEvaluation)=>[
+    remarkBlock(e,flow.comfortable?10:9.6,flow.comfortable?13.6:13,14),
+    remarkBlock(e,9.3,12.5,13),
+    remarkBlock(e,9,12,13),
+  ];
+  if(!flow.comfortable && remarks.length>1 && remarks.length<=3 && remarks.every(e=>e.remarks!.length<=220)){
+    const w=(W-(remarks.length-1)*10)/remarks.length,pad=10,size=9,leading=12;
+    const items=remarks.map(e=>({e,title:wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:""),w-2*pad-15,8.8,"bold"),lines:wrapText(e.remarks!,w-2*pad,size)}));
+    const height=Math.max(...items.map(v=>28+v.title.length*11+v.lines.length*leading));
+    if(height+headingSpace<=BOTTOM-flow.y){
+      flow.heading("Teacher remarks & next steps","",8);
+      const p=new Paint();
+      items.forEach(({e,title,lines},i)=>{
+        const x=M+i*(w+10),style=departmentStyle(e.department);
+        p.rect(x,0,w,height,style.background,palette.border,5);
+        p.rect(x,0,3,height,style.accent);
+        p.icon(departmentIcon(e.department),x+pad,8,11,style.accent);
+        p.lines(title,x+pad+15,17,8.8,"bold",style.accent,11);
+        p.lines(lines,x+pad,24+title.length*11,size,"regular",palette.ink,leading);
+      });
+      flow.add(p.block(height));return;
+    }
+  }
+  // Keep the first heading and first complete review together, where possible.
+  const first=variants(remarks[0]);
+  if((first.some(b=>b.height<=maxCard)&&!first.some(b=>b.height+headingSpace<=BOTTOM-flow.y))||BOTTOM-flow.y<headingSpace+100)flow.start("academic",true);
+  flow.heading("Teacher remarks & next steps","",8);
+  for(const [idx,e] of remarks.entries()){
+    const blocks=variants(e);let spacing=idx?gap:0;
+    let chosen=blocks.find(b=>b.height+spacing<=BOTTOM-flow.y);
+    if(!chosen&&blocks.some(b=>b.height<=maxCard)){
+      flow.start("academic",true);
+      // New page: place the original review intact instead of cutting a sentence.
+      flow.heading("Teacher remarks & next steps (continued)","",0);
+      spacing=0;chosen=blocks.find(b=>b.height<=BOTTOM-flow.y);
+    }
+    if(chosen){flow.add(chosen,spacing);continue;}
+    // Only unusually formatted text exceeding an entire A4 continuation page
+    // is split. Prefer complete paragraphs and repeat the department/teacher.
+    const size=9,leading=12,pad=13;
+    const paragraphs=e.remarks!.replace(/\n[ \t]*\n+/g,"\n").split("\n").map(para=>wrapText(para,W-2*pad-2,size));
+    const lines=paragraphs.flat(),ends=new Set<number>();let total=0;
+    for(const para of paragraphs){total+=para.length;ends.add(total);}
+    if(BOTTOM-flow.y<150){flow.start("academic",true);flow.heading("Teacher remarks & next steps (continued)","",0);}
+    let off=0;
+    while(off<lines.length){
+      let n=Math.min(lines.length-off,Math.max(1,Math.floor((BOTTOM-flow.y-55)/leading)));
+      // Work from the end of the available range to a full paragraph boundary.
+      for(let k=n;k>=Math.ceil(n*.65);k--)if(ends.has(off+k)){n=k;break;}
+      while(n>1&&remarkBlock(e,size,leading,pad,lines.slice(off,off+n),off>0).height>BOTTOM-flow.y)n--;
+      const block=remarkBlock(e,size,leading,pad,lines.slice(off,off+n),off>0);
+      flow.add(block);off+=n;
+      if(off<lines.length){flow.start("academic",true);flow.heading("Teacher remarks & next steps (continued)","",0);}
+    }
+  }
+}
+
+/** Live report: show supported teacher observations and preserve remarks. */
 function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
   const evaluations = data.evaluations.filter(e => !data.enrolledDepartments || data.enrolledDepartments.includes(e.department));
   if (evaluations.length) {
-    flow.heading("Teacher evaluations", "", 10);
     for (let i = 0; i < evaluations.length; i += 3) {
       const entries = evaluations.slice(i, i + 3);
-      const rows = [
-        ["Character & Adab", ...entries.map(e => e.character ?? "")],
-        ["Personal Development", ...entries.map(e => e.development ?? "")],
-        ["Qabila & Community", ...entries.map(e => e.community ?? "")],
-        ["Homework Assessment", ...entries.map(e => e.homework ?? "")],
-        ["Homework %", ...entries.map(e => supportedHomeworkPercentage(e) === undefined ? "" : homeworkText(e))],
-      ].filter(row => row.slice(1).some(Boolean));
-      if (rows.length) table(flow, ["Area", ...entries.map(e => e.departmentLabel + (e.teacherName ? "\n" + e.teacherName : ""))],
-        [116, ...entries.map(() => (W - 116) / entries.length)], rows.map(cells => ({ cells, minHeight: 22 })), ["",...entries.map(e=>departmentStyle(e.department).accent)]);
+      const rows:EvaluationRow[]=[
+        {label:"Character & Adab",icon:"heart",values:entries.map(e=>e.character??"")},
+        {label:"Personal Development",icon:"growth",values:entries.map(e=>e.development??"")},
+        {label:"Qabila & Community",icon:"people",values:entries.map(e=>e.community??"")},
+        {label:"Homework Assessment",icon:"checklist",values:entries.map(e=>e.homework??"")},
+        {label:"Homework %",icon:"chart",percentage:true,values:entries.map(e=>supportedHomeworkPercentage(e)===undefined?"":homeworkText(e))},
+      ];
+      liveEvaluationMatrix(flow,entries,rows.filter(r=>r.values.some(Boolean)),i>0);
     }
-    const remarks = evaluations.filter(e => e.remarks?.trim());
-    if (remarks.length) {
-      // Full-width, compact feedback bands avoid wasting height beside longer
-      // remarks. Every submitted word is retained; long comments flow intact.
-      flow.ensure(125);
-      flow.heading("Teacher remarks & next steps", "", 8);
-      for (const e of remarks) {
-        // Keep all words and paragraph breaks, but avoid a full blank
-        // line between paragraphs in longer comments.
-        const long = e.remarks!.length > 450;
-        const size = long ? 8.8 : (flow.comfortable ? 9.6 : 9.2);
-        const leading = long ? 11.8 : (flow.comfortable ? 13.6 : 12.5);
-        const style=departmentStyle(e.department), gap=flow.comfortable?15:13, pad=flow.comfortable?15:13;
-        const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
-        const fullTitle = wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:""),W-2*pad-22,flow.comfortable?10:9.6,"bold");
-        const fullHeight=(flow.comfortable?23:18)+fullTitle.length*11.7+lines.length*leading+(flow.comfortable?7:4)+gap+4;
-        // Keep ordinary remarks intact on a single A4 sheet.
-        if(fullHeight<=BOTTOM-160 && BOTTOM-flow.y<fullHeight)flow.start("academic",true);
-        let offset=0;
-        while(offset<lines.length) {
-          const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-22,flow.comfortable?10:9.6,"bold");
-          const top=(flow.comfortable?23:18)+title.length*11.7;
-          const bottom=flow.comfortable?7:4;
-          const minimum=Math.min(3,lines.length-offset);
-          if(BOTTOM-flow.y<top+minimum*leading+gap+bottom+4)flow.start("academic",true);
-          let capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading));
-          const trailing=lines.length-offset-capacity;
-          if(trailing>0&&trailing<3&&capacity>5)capacity-=3-trailing;
-          const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading+bottom;
-          const p=new Paint();
-          p.rect(M,0,W,height,style.background,palette.border,5);
-          p.rect(M,0,3,height,style.accent);
-          p.icon(departmentIcon(e.department),M+pad,flow.comfortable?7:4,13,style.accent);
-          p.lines(title,M+pad+20,flow.comfortable?17:14,flow.comfortable?10:9.6,"bold",style.accent,11.7);
-          p.lines(chunk,M+pad,top-1,size,"regular",palette.ink,leading);
-          flow.add(p.block(height),gap);
-          offset+=chunk.length;
-        }
-      }
-    }
+    liveRemarks(flow,evaluations);
   }
   const homework=recordedRatio(data.homework?.submitted,data.homework?.assigned);
   if (homework || data.homeworkSubmittedCount !== undefined) {
@@ -653,65 +824,90 @@ function liveBadgeChips(flow: PageFlow, titles: string[]) {
   flush();
 }
 
-/** Side-by-side, factual tracker summaries always show only recorded values.
- * No tracker completion score, grade or unrecorded day enters a chart. */
-function liveTrackerPanels(flow: PageFlow, trackers: {title:string; icon:ReportIcon; days?:number; points?:number; details:string[]; prayers?:PrayerRecord[]}[]) {
+type TrackerPanel={
+  title:string;icon:"sun"|"clock";days?:number;points?:number;
+  markedComplete?:number;recordedOpportunities?:number;
+  submissionCredit?:number;taskCredit?:number;prayers?:PrayerRecord[];
+};
+/** Plain-language activity logs. Counts describe submitted entries only;
+ * portal reward points never imply a prayer grade or a comparison of faith. */
+function liveTrackerPanels(flow:PageFlow,trackers:TrackerPanel[]) {
   if(!trackers.length)return;
-  const gap=12, cw=(W-gap*(trackers.length-1))/trackers.length, pad=12;
-  const size=flow.comfortable?9.2:8.8, leading=flow.comfortable?12.5:11.8;
-  const details=trackers.map(t=>t.details.flatMap(d=>wrapText(d,cw-2*pad,size)));
-  const longest=Math.max(1,...details.map(d=>d.length));
-  for(let off=0;off<longest;off+=22){
-    const p=new Paint(), chunks=details.map(d=>d.slice(off,off+22));
-    const top=off?32:62;
-    const isLast=off+22>=longest;
-    const prayerWidth=(cw-2*pad)/5;
-    const grids=trackers.map(t=>isLast?(t.prayers??[]).reduce<{label:string[];value:string[]}[][]>((rows,prayer,i)=>{
-      const group=Math.floor(i/5);if(!rows[group])rows[group]=[];
-      rows[group].push({label:wrapText(prayer.prayer,prayerWidth-4,7.4),value:wrapText(recordedRatio(prayer.markedComplete,prayer.recorded)?number(prayer.markedComplete)+"/"+number(prayer.recorded):"Not recorded",prayerWidth-4,8.2,"bold")});return rows;
-    },[]):[]);
-    const rowHeight=(row:{label:string[];value:string[]}[])=>Math.max(...row.map(cell=>cell.label.length*9+cell.value.length*10+10));
-    const gridsHeight=grids.map(rows=>rows.length?4+rows.reduce((sum,row)=>sum+rowHeight(row),0):0);
-    const height=top+Math.max(...chunks.map((c,i)=>c.length*leading+gridsHeight[i]))+7;
-    trackers.forEach((t,i)=>{
-      const x=M+i*(cw+gap), accent=t.icon==="sun"?palette.gold:palette.teal;
-      p.rect(x,0,cw,height,t.icon==="sun"?palette.cream:palette.paleTeal,palette.border,7);
-      p.icon(t.icon,x+pad,8,15,accent);
-      p.text(t.title+(off?" (continued)":""),x+pad+22,20,10.6,"bold",palette.teal);
-      if(!off){
-        const counts=[{label:"Days logged",value:t.days},{label:"Recorded points",value:t.points}].filter(m=>m.value!==undefined);
-        const colW=(cw-2*pad)/Math.max(counts.length,1);
-        counts.forEach((m,j)=>{
-          const dx=x+pad+j*colW, val=number(m.value);
-          let valueSize=18;
-          while(measureText(val,valueSize,"bold")>colW-6&&valueSize>9)valueSize-=1;
-          p.text(val,dx,39,valueSize,"bold",palette.ink);
-          p.text(m.label,dx,50,7.8,"regular",palette.muted);
-          if(j)p.rect(dx-7,26,.6,25,palette.border);
-        });
-        p.line(x+pad,55,cw-2*pad);
-      }
-      p.lines(chunks[i],x+pad,top+2,size,"regular",palette.ink,leading);
-      let gy=top+chunks[i].length*leading+3;
-      for(const row of grids[i]){
-        const rh=rowHeight(row);
-        row.forEach((cell,j)=>{
-          const cx=x+pad+j*prayerWidth;
-          p.rect(cx+1,gy,prayerWidth-2,rh-2,palette.white,undefined,3);
-          const center=cx+prayerWidth/2;
-          cell.label.forEach((label,l)=>p.text(label,center,gy+9+l*9,7.4,"regular",palette.muted,"center"));
-          cell.value.forEach((value,l)=>p.text(value,center,gy+cell.label.length*9+9+l*10,8.2,"bold",palette.ink,"center"));
-        });
-        gy+=rh;
-      }
-    });
-    if(!off){
-      // Keep both summaries, their heading and the explanatory note together.
-      flow.ensure(SUBSECTION_GAP+34+height+22);
-      flow.heading("Habit tracker records","Submitted entries only",12);
+  const gap=12,cw=(W-gap*(trackers.length-1))/trackers.length,pad=12,inner=cw-2*pad;
+  const panels=trackers.map(t=>{
+    const p=new Paint(), accent=t.icon==="sun"?"#8b6828":palette.teal;
+    p.icon(t.icon,pad,9,16,accent);
+    p.text(t.title,pad+23,21,11,"bold",palette.teal);
+    const metrics=[{label:"Days logged",value:t.days},{label:"Qabila reward points",value:t.points}].filter(m=>m.value!==undefined);
+    let y=33;
+    if(metrics.length){
+      const colW=inner/metrics.length;
+      const labelLines=metrics.map(m=>wrapText(m.label,colW-8,8.4));
+      metrics.forEach((m,i)=>{
+        const x=pad+i*colW;
+        if(i)p.rect(x-5,30,.6,32,palette.border);
+        const value=number(m.value);
+        let vs=20;while(measureText(value,vs,"bold")>colW-6&&vs>10)vs-=.5;
+        p.text(value,x,45,vs,"bold",palette.ink);
+        p.lines(labelLines[i],x,56,8.4,"regular",palette.muted,10);
+      });
+      y=56+(Math.max(...labelLines.map(l=>l.length))-1)*10+7;
+      p.line(pad,y,inner);
+      y+=7;
     }
-    flow.add(p.block(height),off?6:0);
-  }
+    const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
+    if(ratio){
+      const label=t.icon==="clock"?"Prayers marked complete":"Tasks marked complete";
+      p.text(label,pad,y+7.7,8.4,"regular",palette.muted);
+      y+=11;
+      const result=number(ratio.numerator)+" of "+number(ratio.denominator)+" recorded entries";
+      const lines=wrapText(result,inner,9.8,"bold");
+      p.lines(lines,pad,y+9,9.8,"bold",palette.ink,12);
+      y+=lines.length*12+4;
+    }
+    if(t.submissionCredit!==undefined||t.taskCredit!==undefined){
+      p.text("Reward points breakdown",pad,y+8,8.5,"bold",accent);y+=14;
+      for(const [label,value] of [["Daily log submissions",t.submissionCredit],["Logged Sunnah tasks",t.taskCredit]] as const){
+        if(value===undefined)continue;
+        const valueText=number(value), maxWidth=inner-measureText(valueText,9.1,"bold")-12;
+        const lines=wrapText(label,maxWidth,9.1);
+        p.lines(lines,pad,y+9,9.1,"regular",palette.ink,12);
+        p.text(valueText,cw-pad,y+9,9.1,"bold",palette.ink,"right");
+        y+=Math.max(15,lines.length*12+3);
+      }
+    }
+    if(t.prayers?.length){
+      p.text("Per prayer: marked complete / logged",pad,y+8,8.1,"regular",palette.muted);
+      y+=14;
+      const gridGap=3,tileW=(inner-4*gridGap)/5;
+      for(let i=0;i<t.prayers.length;i+=5){
+        const group=t.prayers.slice(i,i+5);
+        const tiles=group.map(prayer=>({label:wrapText(prayer.prayer,tileW-4,8.1),value:wrapText(number(prayer.markedComplete)+"/"+number(prayer.recorded),tileW-4,9,"bold")}));
+        const h=8+Math.max(...tiles.map(tile=>tile.label.length*10+tile.value.length*11));
+        tiles.forEach((tile,j)=>{
+          const x=pad+j*(tileW+gridGap),center=x+tileW/2;
+          p.rect(x,y,tileW,h,palette.white,palette.border,3);
+          tile.label.forEach((line,l)=>p.text(line,center,y+11+l*10,8.1,"regular",palette.muted,"center"));
+          tile.value.forEach((line,l)=>p.text(line,center,y+11+tile.label.length*10+l*11,9,"bold",palette.ink,"center"));
+        });
+        y+=h+3;
+      }
+    }
+    return {commands:p.commands,height:y+4,fill:t.icon==="sun"?palette.cream:palette.paleTeal};
+  });
+  const height=Math.max(...panels.map(p=>p.height),68),p=new Paint();
+  panels.forEach((panel,i)=>{
+    const x=M+i*(cw+gap);
+    p.rect(x,0,cw,height,panel.fill,palette.border,6);
+    p.commands.push(...panel.commands.map(c=>({...c,x:c.x+x})));
+  });
+  // Both cards and their explanatory note remain grouped on one sheet.
+  const note="Self/family-reported. Portal rewards are not worship grades. Missing entries do not mean a missed prayer or lack of effort.";
+  const noteHeight=wrapText(note,W,8.2).length*8.2*1.36+10;
+  flow.ensure(SUBSECTION_GAP+(flow.comfortable?35:32)+height+noteHeight);
+  flow.heading("Habit tracker records","Submitted entries only",12);
+  flow.add(p.block(height));
+  paragraph(flow,note,8.2,palette.muted,8);
 }
 
 function liveRecognitionCard(flow: PageFlow, award: Recognition, family=false) {
@@ -766,20 +962,10 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   if(c.contributions?.length) contributionBreakdown(flow,c);
 
   if(hasS||hasF) {
-    const panels:Parameters<typeof liveTrackerPanels>[1]=[];
-    const tracker=(title:string,icon:ReportIcon,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
-      const details:string[]=[];
-      const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
-      if(ratio)details.push(number(ratio.numerator)+" of "+number(ratio.denominator)+(icon==="sun"?" checklist tasks marked complete":" prayer entries marked complete"));
-      const credit=["submissionCredit" in t && t.submissionCredit!==undefined?"Submission credit: "+number(t.submissionCredit):"","taskCredit" in t && t.taskCredit!==undefined?"Task credit: "+number(t.taskCredit):""].filter(Boolean);
-      if(credit.length)details.push(credit.join("  |  "));
-      const prayers="prayers" in t?t.prayers:undefined;
-      if(t.recordedDays!==undefined||t.recordedPoints!==undefined||details.length||prayers?.length)panels.push({title,icon,days:t.recordedDays,points:t.recordedPoints,details,prayers});
-    };
-    if(hasS)tracker("Sunnah tracker","sun",s!);
-    if(hasF)tracker("Fardh tracker","clock",f!);
+    const panels:TrackerPanel[]=[];
+    if(hasS)panels.push({title:"Sunnah tracker",icon:"sun",days:s!.recordedDays,points:s!.recordedPoints,markedComplete:s!.markedComplete,recordedOpportunities:s!.recordedOpportunities,submissionCredit:s!.submissionCredit,taskCredit:s!.taskCredit});
+    if(hasF)panels.push({title:"Fardh tracker",icon:"clock",days:f!.recordedDays,points:f!.recordedPoints,markedComplete:f!.markedComplete,recordedOpportunities:f!.recordedOpportunities,prayers:f!.prayers});
     liveTrackerPanels(flow,panels);
-    paragraph(flow,"Prayer tiles show entries marked complete / entries recorded. Records are self/family-reported. Missing entries do not indicate missed prayers or lack of effort.",8,palette.muted,7);
   }
 
   if(c.badges?.length||c.weeklyRecognition?.length||c.linkedFamilyRecognition?.length) {
@@ -946,9 +1132,10 @@ export function layoutStudentReport(data: StudentReportData, appendedPageCount =
   // each sheet and ample font sizes. Never shrink a whole section merely
   // to shave a few points from its total height.
   const cost=(option:typeof options[number])=>{
-    const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"||c.type==="icon"?c.y+c.height:c.y)));
+    const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"||c.type==="icon"||c.type==="avatar"?c.y+c.height:c.y)));
     return blanks.reduce((sum,blank,i)=>sum+blank*blank*(i===blanks.length-1?.45:1),0)
-      +option.variant.filter(v=>!v).length*4500;
+      +option.variant.filter(v=>!v).length*4500
+      +option.pages.filter(page=>page.sectionStarts.length>1&&page.commands.some(c=>c.type==="text"&&c.y>140&&c.y<230&&(c.text===headings.roadmap.kicker||c.text===headings.community.kicker))).length*40000;
   };
   return options.filter(option=>option.pages.length<=limit).sort((a,b)=>a.pages.length-b.pages.length||cost(a)-cost(b))[0].pages;
 }

@@ -33,7 +33,7 @@ function checkGeometry(pages) {
     assert.ok(page.commands.some(c => c.type === 'text' && c.text === `${index + 1} / ${pages.length}`));
     for (const c of page.commands) {
       assert.ok(c.x >= -0.01 && c.y >= 0, JSON.stringify(c));
-      if (c.type === 'rect' || c.type === 'logo' || c.type === 'icon') {
+      if (c.type === 'rect' || c.type === 'logo' || c.type === 'icon' || c.type === 'avatar') {
         assert.ok(c.x + c.width <= A4.width + 0.01 && c.y + c.height <= A4.height, JSON.stringify(c));
         assert.ok(c.y + c.height <= 785 || c.y === 0, JSON.stringify(c));
       } else if (c.type === 'text') {
@@ -176,7 +176,7 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
     termEvaluationHistoricalAssignment:{findMany:async()=>[]},termReportDocument:{findMany:async()=>[]},teacherProfile:{findMany:async()=>[]},
     termEvaluationCampaign:{ findUnique:async()=>campaign },
     program:{findMany:async()=>programmes},
-    studentProfile:{findMany:async()=>[],findUnique:async()=>({houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
+    studentProfile:{findMany:async()=>[],findUnique:async()=>({registrationStudents:[{gender:'Girl'}],houseMembership:{qabilaGroup:'Example Qabila',role:'MEMBER'}})},
     quiz:{findMany:async()=>[{id:'q',title:'Real assessment',programId:'seerah',questions:[{id:'x',points:10}],attempts:[{studentId:'fictional',teacherUserId:'teacher',submittedAt:date,autoScore:8,manualScore:null,answers:[{questionId:'x',earnedPoints:8}]}]}]},
     quizLiveSession:{findMany:async()=>[]},
     housePointLedger:{findMany:async()=>[{sourceType:'SUNNAH_DAILY',points:5},{sourceType:'FARDH_PRAYER',points:3},{sourceType:'PARENT_RECOGNITION_MUM_OF_WEEK',sourceId:'award',points:75}]},
@@ -202,6 +202,7 @@ test('live draft adapter uses eligible scopes, only submitted responses, actual 
   assert.equal(candidates[0].classEligible,1);
   assert.equal(candidates[0].classParticipants,1);
   const report = await live.buildStudentDraft(workspace,'fictional',[]);
+  assert.equal(report.student.avatar,'girl');
   assert.equal(report.assessments[0].obtainedMarks,8);
   assert.equal(report.assessments[0].maximumMarks,10);
   assert.equal(report.homeworkSubmittedCount,1);
@@ -390,7 +391,7 @@ test('live tracker panels remain side by side, with factual counts and vector ic
   const sun=p.commands.find(c=>c.type==='icon'&&c.name==='sun');
   const clock=p.commands.find(c=>c.type==='icon'&&c.name==='clock');
   assert.ok(sun&&clock&&sun.y===clock.y&&sun.x<clock.x,'the tracker cards share one row');
-  for(const t of ['5','275','2','65','Submission credit: 25 | Task credit: 250','3 / 10 marked complete on recorded entries','Fajr','Maghrib','Isha','0/2','1/2','2/2'])assert.ok(p.commands.some(c=>c.type==='text'&&c.text.includes(t)),t);
+  for(const t of ['5','275','2','65','Daily log submissions','Logged Sunnah tasks','25','250','Prayers marked complete','3 of 10 recorded entries','Fajr','Maghrib','Isha','0/2','1/2','2/2'])assert.ok(p.commands.some(c=>c.type==='text'&&c.text.includes(t)),t);
   assert.ok(body(pages).includes('Missing entries do not mean a missed prayer or lack of effort.'));
   assert.ok(!p.commands.some(c=>c.type==='text'&&c.text.includes('30%')));
   assert.ok(pages.flatMap(p=>p.commands).some(c=>c.type==='icon'&&c.name==='book'));
@@ -452,4 +453,35 @@ test('faculty access requires both explicit campaign grant and an active faculty
   grant={enabled:false};assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
   grant=null;assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
   grant={enabled:true};profile=null;assert.equal(await faculty.facultyReviewAccess('teacher','term'),false);
+});
+
+test('identity banner uses only verified registration gender and enrolled programme icons',()=>{
+  assert.equal(model.reportStudentAvatar(['Girl','female']),'girl');
+  assert.equal(model.reportStudentAvatar(['Boy','m']),'boy');
+  for(const values of [[],[null],['boy','girl'],['unknown'],['male','unknown']]) assert.equal(model.reportStudentAvatar(values),undefined);
+  const d=structuredClone(demo);d.mode='student';d.draft=true;
+  d.student={name:'A fictional learner with an extended family name',avatar:'girl',assignedArabicClass:'Long assigned Arabic class name'};
+  d.term.reportingPeriod='18 May 2026 to 20 December 2026';
+  d.enrolledDepartments=['arabic','seerah'];d.roadmaps=[];
+  const pages=layoutStudentReport(d);checkGeometry(pages);
+  const commands=pages[0].commands;
+  assert.ok(commands.some(c=>c.type==='avatar'&&c.kind==='girl'));
+  assert.ok(commands.some(c=>c.type==='icon'&&c.name==='history'));
+  assert.ok(body(pages).includes('Arabic & Tajweed'));
+  assert.ok(!commands.some(c=>c.type==='text'&&c.text==='Leadership & Life Skills'));
+  delete d.student.avatar;
+  assert.ok(!layoutStudentReport(d).flatMap(p=>p.commands).some(c=>c.type==='avatar'));
+});
+test('evaluation colours preserve exact qualitative labels and whole ordinary-length reviews',()=>{
+  const d=structuredClone(demo);d.mode='student';d.draft=true;
+  d.evaluations[0].character='Consistently demonstrated';
+  d.evaluations[1].character='Requires further guidance';
+  d.evaluations[2].character='Insufficient observation';
+  d.evaluations[1].remarks='START_REVIEW '+('A detailed teacher observation in the classroom. '.repeat(32))+'END_REVIEW';
+  const pages=layoutStudentReport(d);checkGeometry(pages);
+  const page=pages.find(p=>p.commands.some(c=>c.type==='text'&&c.text.includes('START_REVIEW')));
+  assert.ok(page.commands.some(c=>c.type==='text'&&c.text.includes('END_REVIEW')));
+  const all=pages.flatMap(p=>p.commands);
+  for(const colour of ['#e8f3ec','#f7e9e5','#f1f2f1'])assert.ok(all.some(c=>c.type==='rect'&&c.fill===colour));
+  for(const phrase of ['Consistently demonstrated','Requires further guidance','Insufficient observation'])assert.ok(body(pages).replace(/\n/g,' ').includes(phrase));
 });

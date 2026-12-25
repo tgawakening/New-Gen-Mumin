@@ -4,7 +4,7 @@ import { createReadOnlyRosterResolver } from "@/lib/live-classes/service";
 import { learnerRosterName } from "@/lib/students/roster-name";
 import { adminEvaluationData } from "@/lib/term-evaluations/service";
 import { departmentCoverage, departmentLabels, departments, historicalReviewTeacher, isTestLearner, reportDepartment, uniqueScore, type ReportDepartment, type ScoreRecord } from "./readiness";
-import { submittedTeacherEvaluation, type StudentReportData } from "./model";
+import { reportStudentAvatar, submittedTeacherEvaluation, type StudentReportData } from "./model";
 import { requiredReportPacks, reportPacks, reportPrintFiles, verifiedDepartmentOverviews, unreviewedReportDocuments } from "./packs";
 import { unsupportedReportText } from "./report-text";
 
@@ -170,7 +170,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const window = { gte: term.startDate, lte: term.endDate };
   const days = { gte: day(term.startDate), lte: day(term.endDate) };
   const [student, candidates, ledger, prayers, sunnah, awards, familyAwards, homework, attendance, messages] = await Promise.all([
-    db.studentProfile.findUnique({ where: { id: studentId }, select: { userId: true, houseMembership: { include: { house: true } } } }),
+    db.studentProfile.findUnique({ where: { id: studentId }, select: { userId: true, registrationStudents: { select: { gender: true } }, houseMembership: { include: { house: true } } } }),
     preloadedCandidates ?? (selectedKeys.length ? loadQuizCandidates(workspace) : Promise.resolve([])),
     db.housePointLedger.findMany({ where: { studentId, awardedAt: window }, select: { sourceType: true, sourceId: true, points: true } }),
     db.fardhPrayerDay.findMany({ where: { studentId, dayKey: days } }),
@@ -243,7 +243,7 @@ export async function buildStudentDraft(workspace: Workspace, studentId: string,
   const result: StudentReportData = {
     mode: "student", draft: true,
     draftWarnings: warnings,
-    student: { id: studentId, name: learner.name, assignedArabicClass: classLabel },
+    student: { id: studentId, name: learner.name, assignedArabicClass: classLabel, avatar: reportStudentAvatar(student.registrationStudents.map(entry => entry.gender)) },
     enrolledDepartments: learner.coverage.map(c => c.department),
     arabicLevelSelectionAllowed: badeeGroup, arabicLevel, arabicPack: badeeGroup ? "badee" : arabicTeachers.length === 1 && ["abubakar sadique","afira tahir"].includes(arabicTeachers[0].toLowerCase()) ? "shared" : undefined,
     term: { id: term.id, label: term.title, header: term.title, reportingPeriod: dateLabel(term.startDate) + " to " + dateLabel(term.endDate), startDate: day(term.startDate), endDate: day(term.endDate) },
