@@ -433,10 +433,14 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
         // Keep all words and paragraph breaks, but avoid a full blank
         // line between paragraphs in longer comments.
         const long = e.remarks!.length > 450;
-        const size = flow.comfortable ? (long?9.4:9.6) : (long?9:9.2);
-        const leading = flow.comfortable ? (long?13.4:13.6) : (long?12.2:12.5);
+        const size = long ? 8.8 : (flow.comfortable ? 9.6 : 9.2);
+        const leading = long ? 11.8 : (flow.comfortable ? 13.6 : 12.5);
         const style=departmentStyle(e.department), gap=flow.comfortable?15:13, pad=flow.comfortable?15:13;
         const lines=wrapText(e.remarks!.replace(/\n[ \t]*\n+/g,"\n"),W-2*pad-2,size);
+        const fullTitle = wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:""),W-2*pad-22,flow.comfortable?10:9.6,"bold");
+        const fullHeight=(flow.comfortable?23:18)+fullTitle.length*11.7+lines.length*leading+(flow.comfortable?7:4)+gap+4;
+        // Keep ordinary remarks intact on a single A4 sheet.
+        if(fullHeight<=BOTTOM-160 && BOTTOM-flow.y<fullHeight)flow.start("academic",true);
         let offset=0;
         while(offset<lines.length) {
           const title=wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:"")+(offset?" | Continued":""),W-2*pad-22,flow.comfortable?10:9.6,"bold");
@@ -444,7 +448,7 @@ function liveTeacherReviews(flow: PageFlow, data: StudentReportData) {
           const bottom=flow.comfortable?7:4;
           const minimum=Math.min(3,lines.length-offset);
           if(BOTTOM-flow.y<top+minimum*leading+gap+bottom+4)flow.start("academic",true);
-          let capacity=Math.min(40,Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading)));
+          let capacity=Math.max(1,Math.floor((BOTTOM-flow.y-top-gap-bottom-4)/leading));
           const trailing=lines.length-offset-capacity;
           if(trailing>0&&trailing<3&&capacity>5)capacity-=3-trailing;
           const chunk=lines.slice(offset,offset+capacity), height=top+chunk.length*leading+bottom;
@@ -664,9 +668,9 @@ function liveTrackerPanels(flow: PageFlow, trackers: {title:string; icon:ReportI
     const prayerWidth=(cw-2*pad)/5;
     const grids=trackers.map(t=>isLast?(t.prayers??[]).reduce<{label:string[];value:string[]}[][]>((rows,prayer,i)=>{
       const group=Math.floor(i/5);if(!rows[group])rows[group]=[];
-      rows[group].push({label:wrapText(prayer.prayer,prayerWidth-4,7.4),value:wrapText(number(prayer.markedComplete)+"/"+number(prayer.recorded),prayerWidth-4,8.2,"bold")});return rows;
+      rows[group].push({label:wrapText(prayer.prayer,prayerWidth-4,7.4),value:wrapText(recordedRatio(prayer.markedComplete,prayer.recorded)?number(prayer.markedComplete)+"/"+number(prayer.recorded):"Not recorded",prayerWidth-4,8.2,"bold")});return rows;
     },[]):[]);
-    const rowHeight=(row:{label:string[];value:string[]}[])=>Math.max(...row.map(cell=>cell.label.length*9+cell.value.length*10+4));
+    const rowHeight=(row:{label:string[];value:string[]}[])=>Math.max(...row.map(cell=>cell.label.length*9+cell.value.length*10+10));
     const gridsHeight=grids.map(rows=>rows.length?4+rows.reduce((sum,row)=>sum+rowHeight(row),0):0);
     const height=top+Math.max(...chunks.map((c,i)=>c.length*leading+gridsHeight[i]))+7;
     trackers.forEach((t,i)=>{
@@ -675,7 +679,7 @@ function liveTrackerPanels(flow: PageFlow, trackers: {title:string; icon:ReportI
       p.icon(t.icon,x+pad,8,15,accent);
       p.text(t.title+(off?" (continued)":""),x+pad+22,20,10.6,"bold",palette.teal);
       if(!off){
-        const counts=[{label:"Days recorded",value:t.days},{label:"Recorded points",value:t.points}].filter(m=>m.value!==undefined);
+        const counts=[{label:"Days logged",value:t.days},{label:"Recorded points",value:t.points}].filter(m=>m.value!==undefined);
         const colW=(cw-2*pad)/Math.max(counts.length,1);
         counts.forEach((m,j)=>{
           const dx=x+pad+j*colW, val=number(m.value);
@@ -766,7 +770,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     const tracker=(title:string,icon:ReportIcon,t:NonNullable<typeof s>|NonNullable<typeof f>)=>{
       const details:string[]=[];
       const ratio=recordedRatio(t.markedComplete,t.recordedOpportunities);
-      if(ratio)details.push(number(ratio.numerator)+" / "+number(ratio.denominator)+" marked complete on recorded entries");
+      if(ratio)details.push(number(ratio.numerator)+" of "+number(ratio.denominator)+(icon==="sun"?" checklist tasks marked complete":" prayer entries marked complete"));
       const credit=["submissionCredit" in t && t.submissionCredit!==undefined?"Submission credit: "+number(t.submissionCredit):"","taskCredit" in t && t.taskCredit!==undefined?"Task credit: "+number(t.taskCredit):""].filter(Boolean);
       if(credit.length)details.push(credit.join("  |  "));
       const prayers="prayers" in t?t.prayers:undefined;
@@ -775,7 +779,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
     if(hasS)tracker("Sunnah tracker","sun",s!);
     if(hasF)tracker("Fardh tracker","clock",f!);
     liveTrackerPanels(flow,panels);
-    paragraph(flow,"Tracker records are self/family-reported. Missing entries do not mean a missed prayer or lack of effort.",8,palette.muted,7);
+    paragraph(flow,"Prayer tiles show entries marked complete / entries recorded. Records are self/family-reported. Missing entries do not indicate missed prayers or lack of effort.",8,palette.muted,7);
   }
 
   if(c.badges?.length||c.weeklyRecognition?.length||c.linkedFamilyRecognition?.length) {
