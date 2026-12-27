@@ -1,3 +1,4 @@
+import { isTrackerHolidayDate, TRACKER_HOLIDAY_MESSAGE } from "@/lib/community/tracker-holiday";
 import Image from "next/image";
 import Link from "next/link";
 import { Check, LockKeyhole, MoonStar, Sparkles } from "lucide-react";
@@ -17,6 +18,8 @@ type Props = {
 };
 
 export function FardhTrackerBoard({ days, today, start, records, action, locked = false, queryPrefix = "" }: Props) {
+  const holidayPaused = isTrackerHolidayDate(today);
+  const holidayWeek = days.some(isTrackerHolidayDate);
   const colors: Record<FardhPrayerKey, string> = {
     fajr: "from-cyan-500 to-blue-700",
     dhuhr: "from-amber-400 to-orange-600",
@@ -26,6 +29,7 @@ export function FardhTrackerBoard({ days, today, start, records, action, locked 
   };
 
   return <div className="space-y-5">
+    {(holidayPaused || holidayWeek) && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-[#22304a]"><p className="font-bold text-base">Holiday break · 27 December to 4 January</p><p>{holidayPaused ? TRACKER_HOLIDAY_MESSAGE : "These holiday dates are exempt from logging. Existing submissions remain visible. No catch-up is required."}</p></div>}
     <section className="relative overflow-hidden rounded-[30px] bg-[radial-gradient(circle_at_top,#274d78_0%,#13233d_48%,#081426_100%)] p-5 text-white shadow-xl sm:p-7 md:min-h-[290px]">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden md:block">
         <Image src="/images/fardh/fardh-boy.png" alt="" width={420} height={630} className="absolute -bottom-20 -left-8 h-[300px] w-auto object-contain lg:-left-2 lg:h-[340px]" priority />
@@ -51,28 +55,31 @@ export function FardhTrackerBoard({ days, today, start, records, action, locked 
       <Link className="rounded-full border border-[#d8e3ed] bg-white px-4 py-2 text-sm font-bold text-[#22304a]" href={`?${queryPrefix}week=${shiftDay(start,7)}`}>Next</Link>
     </div>
 
-    <p className="text-sm text-[#68758a]">Choose the correct day, check or uncheck prayers, then save. You can correct submitted days or clear all prayers. Your points and Qabila total adjust automatically.</p>
+    {!holidayPaused && <p className="text-sm text-[#68758a]">Choose the correct day, check or uncheck prayers, then save. You can correct submitted days or clear all prayers. Your points and Qabila total adjust automatically.</p>}
     <div className="grid gap-4 lg:grid-cols-7">
       {days.map((day) => {
         const record = records.get(day);
         const future = day > today;
+        const holiday = isTrackerHolidayDate(day);
+        const paused = holiday || holidayPaused;
         const completed = FARDH_PRAYERS.filter((prayer) => record?.[prayer.key]).length;
+        if (holiday && !record) return <div key={day} className="rounded-[26px] border border-amber-200 bg-amber-50 p-3 text-[#22304a]"><p className="font-black">{prettyDay(day)}</p><p className="mt-2 text-sm font-semibold">Holiday break</p><p className="mt-1 text-xs text-slate-600">No record required.</p></div>;
         return <form action={action} key={day} className={`rounded-[26px] border p-3 shadow-sm ${day === today ? "border-amber-400 bg-amber-50" : "border-[#eadfce] bg-white"} ${future ? "opacity-60" : ""}`}>
           <input type="hidden" name="dayKey" value={day}/>
-          <div className="mb-3 flex items-center justify-between"><div><p className="font-black text-[#17243a]">{prettyDay(day)}</p><p className="text-xs text-[#68758a]">{day === today ? "Today - tap prayers below" : future ? "Not open yet" : `${completed}/5 complete`}</p></div>{future ? <LockKeyhole className="h-4 w-4 text-slate-500"/> : <Sparkles className="h-4 w-4 text-amber-500"/>}</div>
+          <div className="mb-3 flex items-center justify-between"><div><p className="font-black text-[#17243a]">{prettyDay(day)}</p><p className="text-xs text-[#68758a]">{holiday ? "Holiday · saved record" : day === today && !paused ? "Today - tap prayers below" : future ? "Not open yet" : record ? `${completed}/5 recorded` : "No record"}</p></div>{future || paused ? <LockKeyhole className="h-4 w-4 text-slate-500"/> : <Sparkles className="h-4 w-4 text-amber-500"/>}</div>
           <div className="space-y-2">
             {FARDH_PRAYERS.map((prayer) => {
               const done = Boolean(record?.[prayer.key]);
-              const disabled = future || locked;
+              const disabled = future || locked || paused;
               return <label key={prayer.key} className={`relative flex items-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-r p-3 text-white ${colors[prayer.key]} ${disabled && !done ? "cursor-not-allowed" : "cursor-pointer"} ${done ? "ring-2 ring-emerald-300" : "shadow-sm"}`}>
                 <input aria-label={`Mark ${prayer.label} complete for ${prettyDay(day)}`} name="prayer" value={prayer.key} type="checkbox" defaultChecked={done} disabled={disabled} className="peer sr-only"/>
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/20">{prayer.icon}</span>
-                <span className="min-w-0 flex-1"><span className="block text-sm font-black">{prayer.label}</span><span className="block text-[10px] text-white/85">{done ? "Completed" : future ? "Locked" : "Tap to mark complete"}</span></span>
+                <span className="min-w-0 flex-1"><span className="block text-sm font-black">{prayer.label}</span><span className="block text-[10px] text-white/85">{done ? "Recorded" : paused ? "Read only" : future ? "Locked" : "Tap to mark complete"}</span></span>
                 <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-white bg-white/10 text-emerald-700 transition peer-checked:bg-white peer-checked:[&>svg]:opacity-100"><Check className="h-5 w-5 opacity-0 transition"/></span>
               </label>;
             })}
           </div>
-          <button disabled={future || locked} className="mt-3 w-full rounded-2xl bg-[#17243a] px-3 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300">{future ? "Available on this day" : record ? "Save changes" : "Save selected prayers"}</button>
+          <button disabled={future || locked || paused} className="mt-3 w-full rounded-2xl bg-[#17243a] px-3 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300">{paused ? "Holiday pause" : future ? "Available on this day" : record ? "Save changes" : "Save selected prayers"}</button>
         </form>;
       })}
     </div>
