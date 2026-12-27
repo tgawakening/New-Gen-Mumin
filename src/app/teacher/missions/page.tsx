@@ -1,3 +1,4 @@
+import { isTrackerHolidayDate } from "@/lib/community/tracker-holiday";
 import { trackerMonthWindow } from "@/lib/community/tracker-month";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -194,7 +195,7 @@ export default async function TeacherMissionsPage({ searchParams }: PageProps) {
       },
     });
 
-    if (isPublished) {
+    if (isPublished && !isTrackerHolidayDate(pointDayKey())) {
       const enrollments = await db.enrollment.findMany({
         where: { programId, status: { in: ["ACTIVE", "CONFIRMED", "COMPLETED"] } },
         include: { student: { include: { user: true } }, parent: { include: { user: true } }, program: true },
@@ -339,6 +340,7 @@ export default async function TeacherMissionsPage({ searchParams }: PageProps) {
       subtitle="Create daily missions, reflection challenges, and checkbox-based Sunnah trackers for house points."
       navItems={getTeacherNavItems()}
     >
+      {isTrackerHolidayDate(pointDayKey()) && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-[#22304a]">Sunnah tracking is paused through 4 January. Daily logging and new tracker announcements resume on 5 January. Existing submissions remain available for review.</div>}
       <ActionToast message={params.created ? "Mission created." : params.deleted ? "Mission deleted." : params.reviewed ? "Sunnah feedback sent." : undefined} />
 
       <TeacherMetricGrid
@@ -597,3 +599,4 @@ export default async function TeacherMissionsPage({ searchParams }: PageProps) {
     </TeacherDashboardFrame>
   );
 }
+

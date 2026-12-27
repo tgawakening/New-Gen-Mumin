@@ -1,3 +1,4 @@
+import { isTrackerHolidayDate, TrackerHolidayError } from "@/lib/community/tracker-holiday";
 import { ensureCurrentSunnahTrackers } from "@/lib/community/tracker-rollover";
 import { pointActivityReason } from "@/lib/community/point-display";
 import "server-only";
@@ -219,10 +220,11 @@ export async function submitMissionAttempt(input: {
     throw new Error("Mission is not available.");
   }
 
-  await ensureStudentHouse(input.studentId);
   const sunnahTracker = isSunnahTrackerMission(mission);
-  const generalReflection = String(input.formData.get("reflection") || "").trim();
   const submissionDay = sunnahTracker ? pointDayKey() : null;
+  if (submissionDay && isTrackerHolidayDate(submissionDay)) throw new TrackerHolidayError();
+  await ensureStudentHouse(input.studentId);
+  const generalReflection = String(input.formData.get("reflection") || "").trim();
   if (submissionDay) {
     const submittedToday = await db.missionAttempt.findFirst({
       where: { studentId: input.studentId, submissionDay },
@@ -357,3 +359,4 @@ export async function submitMissionAttempt(input: {
 
   return { score, pointsAwarded, evidenceCount: evidence.length };
 }
+

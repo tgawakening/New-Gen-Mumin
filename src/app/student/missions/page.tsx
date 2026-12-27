@@ -1,3 +1,4 @@
+import { isTrackerHolidayDate, TRACKER_HOLIDAY_MESSAGE, TrackerHolidayError } from "@/lib/community/tracker-holiday";
 import { revalidatePath } from "next/cache";
 import { SunnahAlreadySubmittedError } from "@/lib/community/quest";
 import { redirect } from "next/navigation";
@@ -44,6 +45,7 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
   const quest = await getStudentQuestData(child.id, profile?.enrollments.map((enrollment) => enrollment.programId) ?? [], { includeCommunity: false });
   const params = searchParams ? await searchParams : {};
   const sunnahOnly = params.type === "sunnah";
+  const holidayPaused = isTrackerHolidayDate(pointDayKey());
   const visibleMissions = sunnahOnly ? quest.missions.filter(isSunnahTrackerMission) : quest.missions;
   const submittedToday = quest.missions.filter(isSunnahTrackerMission).some((mission) => mission.attempts.some((attempt) => attempt.submissionDay === pointDayKey()));
 
@@ -66,6 +68,7 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
       });
       awardedPoints = result.pointsAwarded;
     } catch (error) {
+      if (error instanceof TrackerHolidayError) redirect("/student/missions?type=sunnah");
       if (error instanceof SunnahAlreadySubmittedError) redirect("/student/missions?type=sunnah&already=1");
       throw error;
     }
@@ -100,6 +103,8 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
         }
         tone={params.already ? "error" : "success"}
       />
+
+      {holidayPaused && (sunnahOnly || visibleMissions.some(isSunnahTrackerMission)) && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-[#22304a]"><p className="font-bold text-base">Holiday break</p><p>{TRACKER_HOLIDAY_MESSAGE}</p></div>}
 
       <MetricGrid
         metrics={[
@@ -141,7 +146,7 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
                     </p>
                   ) : null}
 
-                  <details className="mt-4 rounded-[18px] bg-white p-4" open={sunnahTracker && !submittedToday}>
+                  {!(sunnahTracker && holidayPaused) && <details className="mt-4 rounded-[18px] bg-white p-4" open={sunnahTracker && !submittedToday}>
                     <summary className="cursor-pointer text-sm font-semibold text-[#22304a]">
                       {submittedToday ? "Submitted today — come back tomorrow" : sunnahTracker ? "Open checklist" : latestAttempt ? "Try again" : "Start mission"}
                     </summary>
@@ -196,11 +201,11 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
                       ) : null}
                       {sunnahTracker ? <SunnahSubmitButton disabled={child.accessLocked} submittedToday={submittedToday} /> : <button disabled={child.accessLocked} className="min-h-11 w-full rounded-full bg-[#22304a] px-5 py-2.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-50 sm:w-auto">Submit mission</button>}
                     </form>
-                  </details>
+                  </details>}
                 </div>
               );
             })}
-            {!visibleMissions.length ? (
+            {!visibleMissions.length && !(sunnahOnly && holidayPaused) ? (
               <p className="rounded-2xl bg-[#fbf6ef] px-4 py-4 text-sm leading-7 text-[#6b7482]">
                 {sunnahOnly ? "Sunnah tracker templates will appear here after a teacher publishes them." : "Created missions will appear here."}
               </p>
@@ -228,3 +233,4 @@ export default async function StudentMissionsPage({ searchParams }: PageProps) {
     </FamilyDashboardFrame>
   );
 }
+
