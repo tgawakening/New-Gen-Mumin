@@ -1,3 +1,4 @@
+import { isTrackerHolidayDate, TRACKER_HOLIDAY_MESSAGE, TrackerHolidayError } from "@/lib/community/tracker-holiday";
 import { revalidatePath } from "next/cache";
 import { SunnahAlreadySubmittedError } from "@/lib/community/quest";
 import { redirect } from "next/navigation";
@@ -46,6 +47,7 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
   const programIds = selectedChild.courses.flatMap((course) => course.programIds.length ? course.programIds : [course.programId]);
   const quest = await getStudentQuestData(selectedChild.id, programIds, { includeCommunity: false });
   const trackers = quest.missions.filter(isSunnahTrackerMission);
+  const holidayPaused = isTrackerHolidayDate(pointDayKey());
   const submittedToday = trackers.some((mission) => mission.attempts.some((attempt) => attempt.submissionDay === pointDayKey()));
 
   async function submitSunnahTracker(formData: FormData) {
@@ -74,6 +76,7 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
       });
       awardedPoints = result.pointsAwarded;
     } catch (error) {
+      if (error instanceof TrackerHolidayError) redirect("/parent/sunnah-tracker?child=" + childId);
       if (error instanceof SunnahAlreadySubmittedError) redirect("/parent/sunnah-tracker?child=" + childId + "&already=1");
       throw error;
     }
@@ -93,6 +96,8 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
       pendingReason={dashboard.pendingReason}
     >
       <ActionToast message={params.submitted ? `Sunnah tracker submitted. ${params.points ?? "0"} house points awarded for today's submission and completed tasks.` : params.already ? "This learner has already submitted a Sunnah tracker today. No extra points were awarded." : undefined} tone={params.already ? "error" : "success"} />
+
+      {holidayPaused && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-[#22304a]"><p className="font-bold text-base">Holiday break</p><p>{TRACKER_HOLIDAY_MESSAGE}</p></div>}
 
       <SectionCard eyebrow="Child selector" title="Choose a learner">
         <ChildSelector
@@ -139,7 +144,7 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
                     </p>
                   ) : null}
 
-                  <form action={submitSunnahTracker} encType="multipart/form-data" className="mt-4 space-y-3 rounded-[18px] bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                  {!holidayPaused && <form action={submitSunnahTracker} encType="multipart/form-data" className="mt-4 space-y-3 rounded-[18px] bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
                     <input type="hidden" name="childId" value={selectedChild.id} />
                     <input type="hidden" name="missionId" value={mission.id} />
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -155,11 +160,11 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
                       <span className="text-xs font-normal text-[#617184]">Upload clear photos requested by the teacher. Maximum 8 MB per image.</span>
                     </label>
                     <SunnahSubmitButton disabled={selectedChild.accessLocked} submittedToday={submittedToday} />
-                  </form>
+                  </form>}
                 </div>
               );
             })}
-            {!trackers.length ? (
+            {!holidayPaused && !trackers.length ? (
               <p className="rounded-2xl bg-[#fbf6ef] px-4 py-4 text-sm leading-7 text-[#6b7482]">
                 Sunnah tracker templates will appear here after a teacher publishes them.
               </p>
@@ -187,3 +192,4 @@ export default async function ParentSunnahTrackerPage({ searchParams }: PageProp
     </FamilyDashboardFrame>
   );
 }
+
