@@ -1,4 +1,5 @@
 import "server-only";
+import { isTrackerHolidayDate, TrackerHolidayError } from "@/lib/community/tracker-holiday";
 
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
@@ -50,6 +51,7 @@ export async function saveFardhDay(input: { studentId: string; dayKey: string; t
   const today = localDateKey(new Date(), input.timezone);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dayKey) || input.dayKey > today) throw new Error("Future prayers cannot be marked complete.");
   if (!Number.isFinite(keyDate(input.dayKey).getTime()) || keyDate(input.dayKey).toISOString().slice(0, 10) !== input.dayKey) throw new Error("Invalid prayer date.");
+  if (isTrackerHolidayDate(today) || isTrackerHolidayDate(input.dayKey)) throw new TrackerHolidayError();
   if (input.prayers.some(key => !FARDH_PRAYERS.some(p => p.key === key))) throw new Error("Invalid prayer selection.");
   const selected = new Set(input.prayers);
   const data = Object.fromEntries(FARDH_PRAYERS.map(p => [p.key, selected.has(p.key)]));
@@ -101,11 +103,13 @@ export async function saveFardhDay(input: { studentId: string; dayKey: string; t
 
 export async function ensureFardhReminder(userId: string, href: string, timezone: string) {
   const now = new Date(); const today = localDateKey(now, timezone); const target = localHour(now, timezone) >= 20 ? today : shiftDay(today, -1);
+  if (isTrackerHolidayDate(today) || isTrackerHolidayDate(target)) return;
   const title = `Complete the Fardh tracker • ${target}`;
   const exists = await db.notification.findFirst({ where: { userId, title } });
   if (!exists) await db.notification.create({ data: { userId, title, body: "Record today's five prayers. Seek Allah's reward first; the points simply celebrate consistency.", href } });
 }
-export async function ensureFardhLaunchEmail(input: { toEmail: string; recipientName: string; trackerPath: string }) {
+export async function ensureFardhLaunchEmail(input: { toEmail: string; recipientName: string; trackerPath: string; timezone?: string }) {
+  if (isTrackerHolidayDate(localDateKey(new Date(), input.timezone || "Asia/Karachi"))) return;
   const exists = await db.emailLog.findFirst({ where: { toEmail: input.toEmail, template: "fardhTrackerLive" }, select: { id: true } });
   if (exists) return;
   const { sendFardhTrackerLiveEmail } = await import("@/lib/email/notifications");
