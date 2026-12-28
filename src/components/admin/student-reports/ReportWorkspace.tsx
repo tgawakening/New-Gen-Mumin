@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { duaGiftAttachment } from "@/lib/student-reports/dua-gift";
 import { reportPacks } from "@/lib/student-reports/packs";
 import { loadQuizCandidates, loadReportWorkspace } from "@/lib/student-reports/live-data";
 import { assignFormerLearner, saveReportAssessments, saveReportPreparation } from "@/app/admin/term-reporting/report-actions";
@@ -13,6 +14,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
   const candidates = await loadQuizCandidates(workspace);
   const keys = (selected.length ? selected : workspace.quizKeys).filter(key => candidates.some(candidate => candidate.key === key));
   const learners = workspace.learners;
+  const gift = duaGiftAttachment(workspace.campaign.id, workspace.campaign.term);
   return <>
     <section className={panel}>
       <div><h2 className="text-xl font-bold">Student report preparation</h2><p className="text-sm text-slate-600">{workspace.campaign.term.title} · Current eligible learner records, not a frozen historical roster.</p></div>
@@ -27,6 +29,10 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
       </div>
       <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/faculty-review?"+new URLSearchParams({campaign:workspace.campaign.id})}>Faculty review &amp; approval</Link>
       <Link prefetch={false} className={button} href={path+"/data-gaps?"+new URLSearchParams({campaign:workspace.campaign.id})}>Review missing records by learner</Link>
+      {gift && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#c8d9c9] bg-[#f2f7f1] p-4">
+        <div className="space-y-1"><h3 className="font-semibold text-[#214b4b]">Shared print attachment: Dua gift</h3><p className="text-sm text-slate-700">Included alongside every learner's report pack, independently of programme. {gift.description}.</p><p className="text-xs text-slate-600">Print one double-sided A4 sheet per learner, flipping on the long edge. Print separately from the report booklets.</p></div>
+        <div className="flex flex-wrap gap-2"><a className={button+" bg-white"} href={gift.pdfPath} target="_blank" rel="noopener noreferrer">Preview dua PDF</a><a className={button+" bg-[#214b4b] text-white"} href={gift.pdfPath+"&download=1"}>Download shared print file</a></div>
+      </div>}
       {workspace.excluded.length > 0 && <p className="text-sm">Excluded inactive or test-labelled profiles from the current preparation list: {workspace.excluded.length}. No records deleted.</p>}
       <form action={saveReportPreparation} className="space-y-3">
       <input type="hidden" name="campaign" value={workspace.campaign.id} />
