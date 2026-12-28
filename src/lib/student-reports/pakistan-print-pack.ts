@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import JSZip from "jszip";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { db } from "@/lib/db";
 import { loadReportWorkspace, buildStudentDraft, loadQuizCandidates } from "./live-data";
 import { departmentLabels } from "./readiness";
@@ -52,7 +52,7 @@ export async function preparePrintSelection(workspace: Workspace, studentIds: st
   return items;
 }
 
-type PreparedItem = NonNullable<Awaited<ReturnType<typeof preparePrintSelection>>>[number];
+export type PreparedItem = NonNullable<Awaited<ReturnType<typeof preparePrintSelection>>>[number];
 
 export async function validateDispatchPdf(file: File): Promise<Uint8Array> {
   if(file.size<5 || file.size>MAX_DISPATCH_BYTES)throw new Error("Invalid dispatch PDF size.");
@@ -92,6 +92,57 @@ async function compileDepartmentBooklet(files:ReportPrintFile[],render:(file:Rep
   return {bytes:await document.save(),pageCount,sections};
 }
 
+/** The exact source verification used by both the final ZIP and private
+ * design preview. Never accept a document key or bytes supplied by a client. */
+async function renderDepartmentPrintFile(campaignId:string,file:ReportPrintFile){
+  const stored=await db.termReportDocument.findUnique({where:{campaignId_packKey:{campaignId,packKey:file.packKey}},select:{sha256:true,contents:true}});
+  if(!stored || stored.sha256!==file.sha256 || createHash("sha256").update(stored.contents).digest("hex")!==file.sha256)throw new Error("Departmental source changed.");
+  return createDepartmentPrintPdf(stored.contents,file,{finalPrint:true});
+}
+function renderIndividualPrintFile(item:PreparedItem){
+  return new Uint8Array(createStudentReportPdf({...item.draft,draft:false,draftWarnings:undefined}));
+}
+
+export type ReportGalleryView="full"|"individual"|"booklet"|"dua";
+export function isReportGalleryView(value:unknown):value is ReportGalleryView{
+  return value==="full" || value==="individual" || value==="booklet" || value==="dua";
+}
+
+/** Reuse the exact print renderers, then mark the academic preview only.
+ * Copy pages without resizing; the whole-pack view is for screen review, not
+ * an alternative to the approved two-file printing ZIP. */
+export async function createReportGalleryPreview(workspace:Workspace,item:PreparedItem,view:ReportGalleryView){
+  const gift=isDuaGiftTerm(workspace.campaign.term);
+  if(view==="dua"){
+    if(!gift)throw new Error("Dua unavailable for this term.");
+    return new Uint8Array(originalDuaGiftPdf());
+  }
+  if(view==="booklet"&&!item.files.length)throw new Error("No departmental booklet.");
+  const document=await PDFDocument.create();
+  document.setTitle("Gen-M | Private report design preview");
+  const append=async(bytes:Uint8Array)=>{
+    const source=await PDFDocument.load(bytes);
+    if(!source.getPageCount())throw new Error("Empty preview document.");
+    const pages=await document.copyPages(source,source.getPageIndices());
+    for(const page of pages)document.addPage(page);
+  };
+  if(view==="full"||view==="individual")await append(renderIndividualPrintFile(item));
+  if((view==="full"||view==="booklet")&&item.files.length){
+    const booklet=await compileDepartmentBooklet(item.files,file=>renderDepartmentPrintFile(workspace.campaign.id,file));
+    await append(booklet.bytes);
+  }
+  // Render the actual final design without altering its content or pagination.
+  // A small label is added inside the unused bottom margin on every academic
+  // page. The original shared dua has no personal student data.
+  const font=await document.embedFont(StandardFonts.HelveticaBold);
+  const text="PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION",size=6;
+  for(const page of document.getPages()){
+    page.drawText(text,{x:(page.getWidth()-font.widthOfTextAtSize(text,size))/2,y:3,size,font,color:rgb(.36,.39,.39)});
+  }
+  if(view==="full"&&gift)await append(new Uint8Array(originalDuaGiftPdf()));
+  return document.save();
+}
+
 /** The same private data and class-specific renderer as the reviewed draft.
  * This entry point is called only after server-side authorization and approval.
  * Nothing is published, copied to public storage or written back to records. */
@@ -110,9 +161,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     const cacheKey=JSON.stringify(file);
     const cached=rendered.get(cacheKey);
     if(cached)return cached;
-    const stored=await db.termReportDocument.findUnique({where:{campaignId_packKey:{campaignId:workspace.campaign.id,packKey:file.packKey}},select:{sha256:true,contents:true}});
-    if(!stored || stored.sha256!==file.sha256 || createHash("sha256").update(stored.contents).digest("hex")!==file.sha256)throw new Error("Departmental source changed.");
-    const pdf=await createDepartmentPrintPdf(stored.contents,file,{finalPrint:true});
+    const pdf=await renderDepartmentPrintFile(workspace.campaign.id,file);
     rendered.set(cacheKey,pdf);
     return pdf;
   };
@@ -133,7 +182,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
   let mainPages=0,departmentPages=0,minimumDepartmentSheets=0,bookletCount=0;
   for(const [index,item] of items.entries()){
     const folder=String(index+1).padStart(2,"0")+"_"+safePrintName(item.name);
-    const individual=new Uint8Array(createStudentReportPdf({...item.draft,draft:false,draftWarnings:undefined}));
+    const individual=renderIndividualPrintFile(item);
     const individualPages=(await PDFDocument.load(individual)).getPageCount();
     add(folder+"/01_Individual_Report.pdf",individual);
     mainPages+=individualPages;
