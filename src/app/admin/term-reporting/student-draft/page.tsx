@@ -37,6 +37,7 @@ export default async function StudentDraft({ searchParams }: { searchParams: Pro
   return <main className="section-container space-y-4 py-6 text-[#22304a]">
     <Link href={backHref} className="text-sm underline">Back to report preparation</Link>
     <h1 className="text-2xl font-bold">{draft.student.name} · Private report draft</h1>
+    <Link prefetch={false} href={"/admin/term-reporting/report-gallery?"+new URLSearchParams({campaign:workspace.campaign.id,student:params.student!})} className="inline-flex rounded-xl bg-[#214b4b] px-4 py-2 text-sm font-semibold text-white">Preview complete saved print design</Link>
     <details className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
       <summary className="cursor-pointer font-semibold">Admin review checklist ({draft.draftWarnings?.length ?? 0}) · Private draft</summary>
       <p className="mt-2 text-sm">The preview contains recorded results only. Missing records and unapproved documents are listed here, never on the student pages. Review these omissions before approving a report for printing.</p>

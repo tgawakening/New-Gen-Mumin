@@ -27,6 +27,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
           ["Excluded from drafts", workspace.settingsLearners.filter(student => student.excluded).length],
         ].map(([label, value]) => <div key={label} className="rounded-xl border bg-slate-50 p-3"><div className="text-2xl font-bold">{value}</div><div className="text-sm">{label}</div></div>)}
       </div>
+      <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/report-gallery?"+new URLSearchParams({campaign:workspace.campaign.id})}>All Student Reports Preview</Link>
       <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/faculty-review?"+new URLSearchParams({campaign:workspace.campaign.id})}>Faculty review &amp; approval</Link>
       <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/pakistan-print-pack?"+new URLSearchParams({campaign:workspace.campaign.id})}>Pakistan Print Pack</Link>
       <p className="text-xs text-slate-600">Select students, verify current report versions and export an approved watermark-free printing ZIP. No parent or student publication.</p>
@@ -61,7 +62,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
                 </>}
                 <label className="block text-xs"><input type="checkbox" aria-label={"Exclude " + student.name} name={"exclude:" + student.id} defaultChecked={student.excluded} /> Exclude from drafts</label>
               </td>
-              <td className="p-2">{student.excluded ? <span className="text-xs text-slate-500">Excluded</span> : student.coverage.length ? <Link prefetch={false} className={button} href={path + "/student-draft?" + query.toString()}>Preview</Link> : <span className="text-xs text-slate-500">No report scope</span>}</td>
+              <td className="p-2">{student.excluded ? <span className="text-xs text-slate-500">Excluded</span> : student.coverage.length ? <div className="flex flex-wrap gap-2"><Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/report-gallery?"+new URLSearchParams({campaign:workspace.campaign.id,student:student.id})}>Whole report</Link><Link prefetch={false} className={button} href={path + "/student-draft?" + query.toString()}>Review draft</Link></div> : <span className="text-xs text-slate-500">No report scope</span>}</td>
             </tr>;
           })}</tbody>
         </table>
@@ -86,7 +87,7 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
     </section>
     <section className={panel}>
       <h2 className="text-xl font-bold">Departmental print files</h2>
-      <p className="text-sm text-slate-600">Upload approved class-level reports and planners once for the term. Matching reports and planners are offered as separate A4 print files alongside each individual report. Never upload named individual assessment sheets.</p>
+      <p className="text-sm text-slate-600">Upload approved class-level reports and planners once for the term. Matching reports and planners form one departmental booklet alongside each individual report in the printing ZIP. Never upload named individual assessment sheets.</p>
       <div className="grid gap-3 sm:grid-cols-2">{reportPacks.map(pack => {
         const document=workspace.documents.find(row=>row.packKey===pack.key);
         return <form key={pack.key} action={path+"/documents"} method="post" encType="multipart/form-data" className="space-y-2 rounded-xl border p-3">
@@ -130,4 +131,3 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
     </section>
   </>;
 }
-
