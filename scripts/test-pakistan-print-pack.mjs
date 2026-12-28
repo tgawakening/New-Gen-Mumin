@@ -73,6 +73,33 @@ test("actual print layout retains student identification in final and excludes d
   assert.match(final,/PRIVATE STUDENT RECORD/);
   assert.match(final,/Fictional learner A/);
 });
+test("department banners distinguish reports, planners and levels without adding pages",async()=>{
+  const source=await pdfLib.PDFDocument.create();
+  source.addPage([595.28,841.89]).drawText("Original report page");
+  source.addPage([841.89,595.28]).drawText("Original planner page");
+  const bytes=await source.save(),sha256=createHash("sha256").update(bytes).digest("hex");
+  const cases=[
+    ["arabic-basic","arabic","report","LEARNING REPORT  |  BEGINNER",1],
+    ["arabic-advanced","arabic","planner","NEXT-TERM PLANNER  |  ADVANCED",2],
+    ["seerah-report","seerah","report","LEARNING REPORT",1],
+    ["seerah-planner","seerah","planner","NEXT-TERM PLANNER",2],
+    ["life-skills","life-skills","report","LEARNING REPORT",1],
+    ["life-skills","life-skills","planner","NEXT-TERM PLANNER",2],
+  ];
+  for(const [packKey,theme,kind,subtitle,index] of cases){
+    const result=await pdfLib.PDFDocument.load(await append.createDepartmentPrintPdf(bytes,{key:packKey+":"+kind,packKey,theme,kind,label:packs.printThemeLabels[theme],firstPage:index,lastPage:index,sha256},{finalPrint:true}));
+    assert.equal(result.getPageCount(),1);
+    const page=result.getPage(0),contents=page.node.Contents();
+    assert.equal(page.getWidth()>page.getHeight(),index===2);
+    const streams=Array.from({length:contents.size()},(_,i)=>Buffer.from(pdfLib.decodePDFRawStream(result.context.lookup(contents.get(i))).decode()).toString("ascii")).join("\n");
+    const text=[...streams.matchAll(/<([0-9A-Fa-f]+)> Tj/g)].map(match=>Buffer.from(match[1],"hex").toString("latin1")).join("\n");
+    assert.ok(text.includes(packs.printThemeLabels[theme]));
+    assert.ok(text.includes(subtitle));
+    assert.doesNotMatch(text,/CONTINUED|PRIVATE ADMIN DRAFT/);
+    // Original source remains a vector XObject, with an independent banner.
+    assert.match(streams,/\/EmbeddedPdfPage[^\s]* Do/);
+  }
+});
 test("ZIP compiles each learner's matching departments in order without extra pages or draft marks",async()=>{
   const sources=new Map(), docs=[];
   for(const [key,landscapePages] of [
@@ -129,13 +156,15 @@ test("ZIP compiles each learner's matching departments in order without extra pa
     return [...streamText.matchAll(/<([0-9A-Fa-f]+)> Tj/g)].map(match=>Buffer.from(match[1],"hex").toString("latin1")).join("\n");
   });
   const text= headers(all);
-  const expected=[bundleFiles[0].label,bundleFiles[1].label,bundleFiles[2].label,bundleFiles[2].label,bundleFiles[3].label,bundleFiles[4].label,bundleFiles[4].label];
-  for(const [i,label] of expected.entries()){
-    assert.ok(text[i].includes(label.toUpperCase()));
+  const expected=[bundleFiles[0],bundleFiles[1],bundleFiles[2],bundleFiles[2],bundleFiles[3],bundleFiles[4],bundleFiles[4]];
+  for(const [i,file] of expected.entries()){
+    assert.ok(text[i].includes(packs.printThemeLabels[file.theme]));
+    assert.ok(text[i].includes(file.kind==="report"?"LEARNING REPORT":file.kind==="planner"?"NEXT-TERM PLANNER":"REPORT & NEXT-TERM PLANNER"));
+    assert.equal(text[i].includes("CONTINUED"),i===3||i===6);
     assert.ok(text[i].includes("GEN-M | DEPARTMENTAL LEARNING"));
     assert.doesNotMatch(text[i],/PRIVATE ADMIN DRAFT|FACULTY REVIEW DRAFT/);
   }
-  assert.ok(headers(seerah).every(page=>page.includes("SEERAH")&&!page.includes("ARABIC")&&!page.includes("LIFE SKILLS")));
+  assert.ok(headers(seerah).every(page=>page.includes("Seerah & Tarbiyah")&&!page.includes("Arabic & Tajweed")&&!page.includes("Leadership & Life Skills")));
   assert.ok(entries.includes("Dispatch/Gen-M_Pakistan_Dispatch_List.pdf"));
   assert.equal(createHash("sha256").update(await zip.file("Shared/"+metadata.DUA_GIFT_FILENAME).async("nodebuffer")).digest("hex"),metadata.DUA_GIFT_SHA256);
   const instructions=await zip.file("00_Print_Instructions.txt").async("string");
@@ -153,10 +182,10 @@ test("ZIP compiles each learner's matching departments in order without extra pa
   const previewText=headers(academic);
   assert.match(previewText[0],/Individual report/);
   for(const page of previewText)assert.match(page,/PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION/);
-  assert.ok(previewText[1].includes(bundleFiles[0].label.toUpperCase()));
+  assert.ok(previewText[1].includes("Arabic & Tajweed")&&previewText[1].includes("LEARNING REPORT"));
   const previewBooklet=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[1],"booklet"));
   assert.equal(previewBooklet.getPageCount(),3);
-  assert.ok(headers(previewBooklet).every(page=>page.includes("PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION")&&page.includes("SEERAH")&&!page.includes("ARABIC")));
+  assert.ok(headers(previewBooklet).every(page=>page.includes("PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION")&&page.includes("Seerah & Tarbiyah")&&!page.includes("Arabic & Tajweed")));
   const previewIndividual=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[0],"individual"));
   assert.equal(previewIndividual.getPageCount(),1);
   assert.match(headers(previewIndividual)[0],/PRIVATE ADMIN PREVIEW/);
