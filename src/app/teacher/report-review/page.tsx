@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getCurrentSession,getDashboardHome } from "@/lib/auth/session";
 import { getTeacherNavItems } from "@/lib/teacher/nav";
 import { TeacherDashboardFrame } from "@/components/dashboard/teacher/TeacherDashboardFrame";
+import { duaGiftAttachment } from "@/lib/student-reports/dua-gift";
 import { PrintPackPreview } from "@/components/admin/student-reports/PrintPackPreview";
 import { facultyReviewCampaigns,facultyReviewAccess,savedReportReviewPack,reviewLabel } from "@/lib/student-reports/faculty-review";
 import { loadReportWorkspace } from "@/lib/student-reports/live-data";
@@ -48,7 +49,7 @@ export default async function FacultyReportReview({searchParams}:{searchParams:P
           <div><h2 className="text-xl font-bold">{selected.name}</h2><p className="mt-1 text-sm text-slate-600">{selected.coverage.map(c=>departmentLabels[c.department]).join(" · ")}</p><p className="mt-2 text-sm font-semibold text-[#214b4b]">{current?reviewLabel(current.decision):previous?"Updated since your review. Review again.":"Awaiting your review"} · Version {pack.revision.slice(0,10)}</p></div>
           <div className="flex gap-2">{learners.indexOf(selected)>0&&<Link className={button} href={href(learners[learners.indexOf(selected)-1].id)}>Previous</Link>}{learners.indexOf(selected)<learners.length-1&&<Link className={button} href={href(learners[learners.indexOf(selected)+1].id)}>Next</Link>}</div>
         </div>
-        <PrintPackPreview key={pack.revision} pdfPath={path+"/pdf?"+new URLSearchParams({campaign:campaign!,student:selected.id,revision:pack.revision})} files={pack.files.map(file=>({key:file.key,label:file.label,theme:file.theme,kind:file.kind,pages:file.lastPage-file.firstPage+1}))}/>
+        <PrintPackPreview key={pack.revision} sharedAttachment={duaGiftAttachment(workspace.campaign.id,workspace.campaign.term)} pdfPath={path+"/pdf?"+new URLSearchParams({campaign:campaign!,student:selected.id,revision:pack.revision})} files={pack.files.map(file=>({key:file.key,label:file.label,theme:file.theme,kind:file.kind,pages:file.lastPage-file.firstPage+1}))}/>
         <details className={panel}><summary className="cursor-pointer font-semibold">Preparation checks ({pack.draft.draftWarnings?.length??0})</summary><ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-700">{pack.draft.draftWarnings?.map((warning,index)=><li key={index}>{warning}</li>)}</ul></details>
         <section className={panel+" space-y-4"}><h3 className="text-lg font-bold">Teacher remarks</h3>{pack.draft.evaluations.map((evaluation,index)=><article key={evaluation.id??index} className="rounded-xl border bg-slate-50 p-4 sm:p-5"><h4 className="mb-3 font-semibold text-[#214b4b]">{evaluation.departmentLabel} · {evaluation.teacherName}</h4><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{evaluation.remarks||"No remarks recorded."}</p></article>)}</section>
         <form action={saveFacultyReview} className={panel+" space-y-4"}>

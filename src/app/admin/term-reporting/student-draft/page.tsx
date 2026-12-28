@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { reportRevision } from "@/lib/student-reports/review-version";
 import { reviewLabel } from "@/lib/student-reports/faculty-review";
 import { reportPrintFiles } from "@/lib/student-reports/packs";
+import { duaGiftAttachment } from "@/lib/student-reports/dua-gift";
 import { PrintPackPreview } from "@/components/admin/student-reports/PrintPackPreview";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +54,7 @@ export default async function StudentDraft({ searchParams }: { searchParams: Pro
       <p className="w-full text-xs text-slate-600">This selection does not change a roster, enrolment, or official report record.</p>
     </form>}
     <section className="space-y-3 rounded-xl border bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Faculty review of this version</h2><Link className="text-sm underline" href={"/admin/term-reporting/faculty-review?"+new URLSearchParams({campaign:workspace.campaign.id})}>Manage reviewers</Link></div><p className="text-xs text-slate-600">Private version {revision.slice(0,10)}. Reviewer approval never publishes a report.</p>{teachers.map(teacher=>{const current=reviews.find(r=>r.teacherUserId===teacher.userId&&r.revision===revision),previous=reviews.find(r=>r.teacherUserId===teacher.userId);return <div key={teacher.userId} className="rounded-lg border bg-slate-50 p-3 text-sm"><p className="font-semibold">{teacher.user.firstName} {teacher.user.lastName} · {current?reviewLabel(current.decision):previous?"Changed since prior review":"Pending review"}</p>{(current??previous)?.notes&&<p className="mt-2 whitespace-pre-wrap break-words">{(current??previous)?.notes}</p>}</div>})}{!teachers.length&&<p className="text-sm text-slate-600">No active reviewers assigned.</p>}</section>
-    <PrintPackPreview key={revision} pdfPath={pdf} files={printFiles.map(file=>({key:file.key,label:file.label,theme:file.theme,kind:file.kind,pages:file.lastPage-file.firstPage+1}))}/>
+    <PrintPackPreview key={revision} sharedAttachment={duaGiftAttachment(workspace.campaign.id,workspace.campaign.term)} pdfPath={pdf} files={printFiles.map(file=>({key:file.key,label:file.label,theme:file.theme,kind:file.kind,pages:file.lastPage-file.firstPage+1}))}/>
     <section className="space-y-5 rounded-xl border bg-white p-5">
       <h2 className="font-bold">Original submitted teacher remarks</h2>
       <p className="text-sm text-slate-600">Review the submitted text against the printable preview. Confidential faculty feedback is excluded.</p>
