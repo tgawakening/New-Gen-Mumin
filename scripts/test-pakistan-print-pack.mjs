@@ -73,6 +73,36 @@ test("actual print layout retains student identification in final and excludes d
   assert.match(final,/PRIVATE STUDENT RECORD/);
   assert.match(final,/Fictional learner A/);
 });
+test("main-report pagination balances long remarks and sparse community records",()=>{
+  const metrics=load("src/lib/student-reports/font-metrics.ts");
+  const unicode=load("src/lib/student-reports/unicode-metrics.ts");
+  const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
+  const layout=load("src/lib/student-reports/layout.ts",{"./model":model,"./report-text":reportText});
+  const departments=["arabic","seerah","life-skills"];
+  const sentence="The learner puts considerable thought into classroom activities and demonstrates good understanding of the topics through careful reflection and practical work. ";
+  const draft={...baseDraft,student:{name:"Fictional Learner",assignedArabicClass:"Arabic beginner class"},term:{label:"Term",header:"May to December 2026",reportingPeriod:"18 May 2026 to 20 Dec 2026"},enrolledDepartments:departments,
+    evaluations:departments.map((department,i)=>({department,departmentLabel:packs.printThemeLabels[department],teacherName:"Teacher "+i,character:"Usually demonstrated",development:"Good progress",community:"Actively participates",homework:"Good quality and effort",remarks:sentence.repeat([1,12,2][i])})),
+    roadmaps:departments.map(department=>({department,label:packs.printThemeLabels[department],termOverview:"This term included language, practical learning and the development of skills through weekly activities.",nextTermOverview:"The next term will extend learning through class activities, teamwork and guided application."})),includedPackLabels:["Learning report"],
+    community:{qabilaName:"Qabila Example",netPoints:30},plannerPeriod:"January–June",communityPlanner:[{month:"January–February",topic:"Qabila teamwork, responsibility and personal routines."},{month:"March–April",topic:"Cooperation, service and peer support."},{month:"May–June",topic:"Reflection, leadership and celebrating individual progress."}],closingNote:"Keep seeking beneficial knowledge and putting your learning into practice."};
+  const pages=layout.layoutStudentReport(draft);
+  const body=page=>page.commands.filter(c=>c.y>=135&&c.y<786);
+  const blank=page=>785-Math.max(149,...body(page).map(c=>c.height?c.y+c.height:c.y));
+  assert.equal(pages.length,3);
+  // Previously this fixture left 180 points unused on the intermediate page.
+  assert.ok(pages.every(page=>blank(page)<120),JSON.stringify(pages.map(blank)));
+  assert.deepEqual([...new Set(pages.flatMap(page=>page.sectionStarts))],["academic","community","roadmap"]);
+  const texts=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text));
+  const expectedCount=draft.evaluations.reduce((total,e)=>total+e.remarks.split("The learner").length-1,0);
+  assert.equal(texts.join(" ").split("The learner").length-1,expectedCount);
+  for(const page of pages){
+    assert.ok(body(page).some(c=>c.type==="text"));
+    assert.ok(body(page).every(c=>!c.height||c.y+c.height<=785.01));
+  }
+  // Sparse records have no intentionally empty community sheet or fake metrics.
+  const sparse=layout.layoutStudentReport({...baseDraft,community:undefined,communityPlanner:draft.communityPlanner,closingNote:draft.closingNote});
+  assert.ok(sparse.length<=2);
+  assert.ok(sparse.every(page=>!page.sectionStarts.includes("community")&&body(page).some(c=>c.type==="text")));
+});
 test("department banners distinguish reports, planners and levels without adding pages",async()=>{
   const source=await pdfLib.PDFDocument.create();
   source.addPage([595.28,841.89]).drawText("Original report page");
