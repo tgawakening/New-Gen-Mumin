@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import type { PDFPage, PDFFont } from "pdf-lib";
 import { createHash } from "node:crypto";
+import type { ReportPrintFile } from "./packs";
 
 export async function appendReportPacks(base: Uint8Array, documents: { contents: Uint8Array; label: string }[]) {
   if (!documents.length) return base;
@@ -80,18 +82,64 @@ const editions:Record<string,PrintLayout> = {
   ]},
 };
 
+// The header fits inside the existing print margin. Every report/planner
+// starts with a strong banner, while later pages retain the same department
+// identity and a continuation label. No separator sheets are needed.
+const departmentHeaderStyles = {
+  arabic: { title:"Arabic & Tajweed", accent:rgb(.61,.43,.15), tint:rgb(.98,.95,.87) },
+  seerah: { title:"Seerah & Tarbiyah", accent:rgb(.13,.30,.30), tint:rgb(.91,.95,.94) },
+  "life-skills": { title:"Leadership & Life Skills", accent:rgb(.28,.43,.36), tint:rgb(.93,.95,.91) },
+};
+
+function drawDepartmentIcon(page:PDFPage, theme:ReportPrintFile["theme"], x:number, y:number) {
+  const white=rgb(1,1,1);
+  const line=(x1:number,y1:number,x2:number,y2:number)=>page.drawLine({start:{x:x+x1,y:y+y1},end:{x:x+x2,y:y+y2},color:white,thickness:1.25});
+  if(theme==="arabic") {
+    // Open book.
+    line(0,15,7,15); line(7,15,10,13); line(10,13,13,15); line(13,15,20,15);
+    line(0,15,0,2); line(20,15,20,2); line(0,2,7,2); line(7,2,10,0);
+    line(10,0,13,2); line(13,2,20,2); line(10,13,10,0);
+  }else if(theme==="seerah") {
+    // A history clock.
+    page.drawCircle({x:x+10,y:y+8,size:8.3,borderColor:white,borderWidth:1.25});
+    line(10,13,10,8); line(10,8,14,5); line(1,13,1,8); line(1,8,5,10);
+  }else{
+    // A leadership flag.
+    line(2,0,2,17); line(2,17,18,17); line(18,17,15,12); line(15,12,18,7); line(18,7,2,7); line(0,0,6,0);
+  }
+}
+
+function drawDepartmentHeader(page:PDFPage,file:ReportPrintFile,bold:PDFFont,font:PDFFont,side:number,first:boolean,hasLogo=false) {
+  const {title,accent,tint}=departmentHeaderStyles[file.theme];
+  const w=page.getWidth(),h=page.getHeight();
+  const section=file.kind==="report"?"LEARNING REPORT":file.kind==="planner"?"NEXT-TERM PLANNER":"REPORT & NEXT-TERM PLANNER";
+  const level=file.packKey==="arabic-basic"?"  |  BEGINNER":file.packKey==="arabic-advanced"?"  |  ADVANCED":"";
+  const subtitle=section+level+(first?"":"  |  CONTINUED");
+  const ink=rgb(.12,.25,.26);
+  page.drawRectangle({x:0,y:h-5,width:w,height:5,color:accent});
+  page.drawRectangle({x:side,y:h-43,width:w-2*side,height:34,color:first?tint:rgb(.98,.98,.97)});
+  page.drawRectangle({x:side,y:h-43,width:32,height:34,color:accent});
+  drawDepartmentIcon(page,file.theme,side+6,h-34);
+  page.drawText(title,{x:side+42,y:h-22,size:first?15:12.5,font:bold,color:ink});
+  page.drawText(subtitle,{x:side+42,y:h-36,size:9,font:bold,color:accent});
+  if(!hasLogo) {
+    const brand="GEN-MU'MIN  |  THE GLOBAL AWAKENING";
+    page.drawText(brand,{x:w-side-8-font.widthOfTextAtSize(brand,7),y:h-23,size:7,font,color:ink});
+  }
+  page.drawLine({start:{x:side,y:h-44},end:{x:w-side,y:h-44},thickness:.6,color:accent});
+}
+
 /** Print the verified documents using the complete original content at the
  * widest practical size. Unknown replacements retain the full source page
  * rather than applying crop coordinates from an older document. */
-export async function createDepartmentPrintPdf(contents: Uint8Array, file: import("./packs").ReportPrintFile, options: {finalPrint?: boolean} = {}) {
+export async function createDepartmentPrintPdf(contents: Uint8Array, file: ReportPrintFile, options: {finalPrint?: boolean} = {}) {
   const source = await PDFDocument.load(contents);
   if (!Number.isInteger(file.firstPage) || !Number.isInteger(file.lastPage) || file.firstPage < 1 || file.lastPage > source.getPageCount() || file.lastPage < file.firstPage) throw new Error("Invalid document page range.");
   const result = await PDFDocument.create();
   result.setTitle("Gen-M " + file.label);
   const font = await result.embedFont(StandardFonts.Helvetica);
   const bold = await result.embedFont(StandardFonts.HelveticaBold);
-  const colors = { arabic: rgb(.69,.49,.18), seerah: rgb(.13,.30,.30), "life-skills":rgb(.32,.46,.40) };
-  const color = colors[file.theme];
+  const color = departmentHeaderStyles[file.theme].accent;
   const edition=editions[file.key];
   const reviewed=edition && file.sha256===edition.fingerprint &&
     createHash("sha256").update(contents).digest("hex")===edition.fingerprint;
@@ -106,15 +154,12 @@ export async function createDepartmentPrintPdf(contents: Uint8Array, file: impor
     const scale=Math.min(1,available/Math.max(...sheetSizes));
     for (let i=0;i<sheets.length;i++) {
       const page=result.addPage([w,h]);
-      page.drawRectangle({x:0,y:h-6,width:w,height:6,color});
-      page.drawText("GEN-MU'MIN  |  THE GLOBAL AWAKENING",{x:side,y:h-21,size:8.2,font:bold,color});
-      page.drawText(file.label,{x:side,y:h-34,size:10,font:bold,color});
+      drawDepartmentHeader(page,file,bold,font,side,i===0,file.theme==="life-skills");
       if(file.theme==="life-skills") {
         const original=source.getPage(file.firstPage-1);
         const logo=await result.embedPage(original,{left:36,bottom:original.getHeight()-64,right:111,top:original.getHeight()-25});
-        page.drawPage(logo,{x:w-side-52,y:h-35,width:52,height:27});
+        page.drawPage(logo,{x:w-side-60,y:h-39,width:52,height:27});
       }
-      page.drawLine({start:{x:side,y:h-40},end:{x:w-side,y:h-40},thickness:.6,color});
       let y=top;
       for (const c of sheets[i]) {
         if(c.page<file.firstPage || c.page>file.lastPage) throw new Error("Invalid reviewed document clip.");
@@ -144,12 +189,11 @@ export async function createDepartmentPrintPdf(contents: Uint8Array, file: impor
     const embedded = await result.embedPage(source.getPage(index));
     const page = result.addPage(embedded.width>embedded.height ? [841.89,595.28] : [595.28,841.89]);
     const w=page.getWidth(),h=page.getHeight();
-    // 16 pt side margins and independent header/footer, no overlap with source.
-    const scale=Math.min((w-32)/embedded.width,(h-58)/embedded.height);
+    // Keep the whole replacement page, with separate margin for the banner.
+    const scale=Math.min((w-32)/embedded.width,(h-77)/embedded.height);
     const width=embedded.width*scale,height=embedded.height*scale;
-    page.drawRectangle({x:0,y:h-5,width:w,height:5,color});
-    page.drawText(file.label.toUpperCase(),{x:16,y:h-20,size:8,font:bold,color});
-    page.drawPage(embedded,{x:(w-width)/2,y:25+(h-58-height)/2,width,height});
+    drawDepartmentHeader(page,file,bold,font,16,index===file.firstPage-1);
+    page.drawPage(embedded,{x:(w-width)/2,y:26+(h-77-height)/2,width,height});
     page.drawLine({start:{x:16,y:22},end:{x:w-16,y:22},thickness:.5,color});
     page.drawText(options.finalPrint ? "GEN-M | DEPARTMENTAL LEARNING" : "GEN-M | PRIVATE ADMIN DRAFT",{x:16,y:10,size:7.5,font,color});
     const pageLabel=(index-file.firstPage+2)+" / "+count;
