@@ -95,9 +95,10 @@ class PageFlow {
   y = 160;
   section: ReportPage["section"] = "academic";
   readonly data: StudentReportData;
-  constructor(data: StudentReportData, public comfortable = false) { this.data = data; }
+  private pendingSection?: "community" | "roadmap";
+  constructor(data: StudentReportData, public comfortable = false, public adaptive = false, public compactRemarks = false, public freshRoadmap = false) { this.data = data; }
 
-  start(section: ReportPage["section"], continued = false) {
+  start(section: ReportPage["section"], continued = false, shortHeader = false) {
     this.section = section;
     const p = new Paint(), h = headings[section];
     p.rect(0, 0, A4.width, 7, this.data.mode === "student" ? ({ academic: palette.yellow, community: "#81a59a", roadmap: palette.teal })[section] : palette.yellow);
@@ -120,9 +121,9 @@ class PageFlow {
     const kicker=h.kicker+(continued?" • CONTINUED":"");
     p.text(kicker, M, 91, 8, "bold", palette.gold);
     if(this.data.mode==="student")p.icon(section==="academic"?"book":section==="community"?"people":"route",M+measureText(kicker,8,"bold")+8,82,11,palette.gold);
-    const compact = this.data.mode === "student" && (!this.comfortable || continued);
+    const compact = this.data.mode === "student" && (!this.comfortable || continued || shortHeader);
     p.text(h.title, M, compact ? 115 : 124, continued ? 21 : 25, "display");
-    if (continued && this.data.mode==="student") {
+    if ((continued || shortHeader) && this.data.mode==="student") {
       this.y=135;
       this.pages.push({section,sectionStarts:[section],commands:p.commands});
       return;
@@ -136,6 +137,21 @@ class PageFlow {
 
   ensure(height: number) {
     if (height > BOTTOM - 160) throw new Error("Report block is too large; split it before layout.");
+    // Wait for the first real content block before deciding whether a major
+    // section fits. A fixed estimate can leave a third of a page empty, or
+    // strand a section heading on the preceding sheet.
+    if (this.pendingSection) {
+      const section=this.pendingSection;
+      this.pendingSection=undefined;
+      const inlineHeaderHeight=SECTION_GAP+32+16;
+      if (this.y+inlineHeaderHeight+height>BOTTOM) {
+        // A tall first block needs the compact page header rather than a
+        // header-only page followed by an overflow.
+        this.start(section,false,height>BOTTOM-180);
+        return true;
+      }
+      this.inlineSection(section);
+    }
     if (this.y + height <= BOTTOM) return false;
     this.start(this.section, true);
     return true;
@@ -175,10 +191,22 @@ class PageFlow {
   // Make an unmistakable visual break even on continuation sheets. Never
   // reduce the gap to squeeze a major section into the previous page.
   liveSection(section: "community"|"roadmap", minSpace: number) {
-    const titleSize=21, titleBaseline=39;
-    const headingHeight=titleBaseline+SECTION_HEADING_BOTTOM;
-    const required=Math.max(minSpace,SECTION_GAP+headingHeight+100);
+    if(section==="roadmap"&&this.freshRoadmap) {
+      this.start(section);
+      return;
+    }
+    if(this.adaptive) {
+      this.pendingSection=section;
+      return;
+    }
+    const required=Math.max(minSpace,SECTION_GAP+39+SECTION_HEADING_BOTTOM+100);
     if (BOTTOM-this.y<required) { this.start(section); return; }
+    this.inlineSection(section);
+  }
+
+  private inlineSection(section: "community"|"roadmap") {
+    const titleSize=21, titleBaseline=this.adaptive?32:39;
+    const headingHeight=titleBaseline+(this.adaptive?16:SECTION_HEADING_BOTTOM);
     this.section=section;
     const p=new Paint(),h=headings[section];
     p.line(M,0,W);
@@ -561,11 +589,14 @@ function liveRemarks(flow:PageFlow,evaluations:TeacherEvaluation[]) {
   const remarks=evaluations.filter(e=>e.remarks?.trim());
   if(!remarks.length)return;
   const gap=13, headingSpace=50, maxCard=BOTTOM-135-headingSpace-3;
-  const variants=(e:TeacherEvaluation)=>[
-    remarkBlock(e,flow.comfortable?10:9.6,flow.comfortable?13.6:13,14),
-    remarkBlock(e,9.3,12.5,13),
-    remarkBlock(e,9,12,13),
-  ];
+  const variants=(e:TeacherEvaluation)=>{
+    const standard=remarkBlock(e,flow.comfortable?10:9.6,flow.comfortable?13.6:13,14);
+    const compact=remarkBlock(e,9.3,12.5,13);
+    const tight=remarkBlock(e,9,12,13);
+    // One additional layout candidate measures all reviews at a consistent
+    // readable size, instead of shrinking only the last review after a break.
+    return flow.compactRemarks?(flow.comfortable?[compact,tight]:[tight]):[standard,compact,tight];
+  };
   if(!flow.comfortable && remarks.length>1 && remarks.length<=3 && remarks.every(e=>e.remarks!.length<=220)){
     const w=(W-(remarks.length-1)*10)/remarks.length,pad=10,size=9,leading=12;
     const items=remarks.map(e=>({e,title:wrapText(e.departmentLabel+(e.teacherName?" | "+e.teacherName:""),w-2*pad-15,8.8,"bold"),lines:wrapText(e.remarks!,w-2*pad,size)}));
@@ -933,7 +964,7 @@ function liveCommunityPage(flow: PageFlow, data: StudentReportData) {
   const hasF=!!f && ([f.recordedDays,f.markedComplete,f.recordedPoints].some(n=>n!==undefined)||!!f.prayers?.length);
   const hasParticipation = c.participation && [c.participation.qabilaChatDays,c.participation.communityChatDays,c.participation.classEvents,c.participation.otherRecorded].some(v=>v!==undefined);
   if (!c.qabilaName && !c.role && c.netPoints===undefined && !c.contributions?.length && !c.badges?.length && !c.weeklyRecognition?.length && !c.linkedFamilyRecognition?.length && !hasS && !hasF && !hasParticipation) {return;}
-  if(flow.pages.length===1 && (flow.y>420 || BOTTOM-flow.y<350)) flow.start("community");
+  if(!flow.adaptive && flow.pages.length===1 && (flow.y>420 || BOTTOM-flow.y<350)) flow.start("community");
   else flow.liveSection("community",240);
   if (c.qabilaName || c.role) {
     const p=new Paint(), left=c.qabilaName&&c.role?W*.64:W, right=W-left;
@@ -1052,7 +1083,7 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
   // and at least one complete roadmap card.
   flow.liveSection("roadmap",215);
   const accents:Record<string,string>={arabic:palette.gold,seerah:palette.teal,"life-skills":"#527566"};
-  const tight=flow.y>200&&!flow.comfortable;
+  const tight=(flow.adaptive||flow.y>200)&&!flow.comfortable;
   const size=flow.comfortable?10.1:tight?9.2:9.4, leading=flow.comfortable?14:tight?12.5:13;
   for(const item of roadmaps) {
     const columns=[{label:"THIS TERM",value:item.termOverview},{label:"NEXT TERM",value:item.nextTermOverview}].filter(c=>c.value);
@@ -1104,8 +1135,8 @@ function liveRoadmapPage(flow: PageFlow,data: StudentReportData) {
 }
 
 export function layoutStudentReport(data: StudentReportData, appendedPageCount = 0): ReportPage[] {
-  const build=(academic:boolean,community:boolean,roadmap:boolean)=>{
-    const flow = new PageFlow(data,academic);
+  const build=(academic:boolean,community:boolean,roadmap:boolean,adaptive=false,compactRemarks=false,freshRoadmap=false)=>{
+    const flow = new PageFlow(data,academic,adaptive,compactRemarks,freshRoadmap);
     academicPage(flow,data);
     if(data.mode==="student") {
       flow.comfortable=community;
@@ -1126,15 +1157,21 @@ export function layoutStudentReport(data: StudentReportData, appendedPageCount =
     [true,true,true],[false,true,true],[true,true,false],[true,false,true],
     [false,true,false],[false,false,true],[true,false,false],[false,false,false],
   ];
-  const options=variants.map(variant=>({variant,pages:build(...variant)}));
+  const options=variants.flatMap(variant=>[
+    {variant,adaptive:false,compactRemarks:false,pages:build(...variant)},
+    {variant,adaptive:true,compactRemarks:false,pages:build(...variant,true)},
+    {variant,adaptive:true,compactRemarks:true,pages:build(...variant,true,true)},
+    {variant,adaptive:true,compactRemarks:false,pages:build(...variant,true,false,true)},
+  ]);
   const limit=Math.max(3,Math.min(...options.map(option=>option.pages.length)));
   // Among layouts within the page budget, favour good body coverage on
   // each sheet and ample font sizes. Never shrink a whole section merely
   // to shave a few points from its total height.
   const cost=(option:typeof options[number])=>{
     const blanks=option.pages.map(page=>BOTTOM-Math.max(149,...page.commands.filter(c=>c.y>=149&&c.y<786).map(c=>c.type==="rect"||c.type==="logo"||c.type==="icon"||c.type==="avatar"?c.y+c.height:c.y)));
-    return blanks.reduce((sum,blank,i)=>sum+blank*blank*(i===blanks.length-1?.45:1),0)
+    return blanks.reduce((sum,blank,i)=>sum+blank*blank*(i===blanks.length-1 && blank<160?.65:1),0)
       +option.variant.filter(v=>!v).length*4500
+      +(option.compactRemarks?2400:0)
       +option.pages.filter(page=>page.sectionStarts.length>1&&page.commands.some(c=>c.type==="text"&&c.y>140&&c.y<230&&(c.text===headings.roadmap.kicker||c.text===headings.community.kicker))).length*40000;
   };
   return options.filter(option=>option.pages.length<=limit).sort((a,b)=>a.pages.length-b.pages.length||cost(a)-cost(b))[0].pages;
