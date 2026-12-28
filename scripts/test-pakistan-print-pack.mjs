@@ -144,6 +144,24 @@ test("ZIP compiles each learner's matching departments in order without extra pa
   assert.match(instructions,/Minimum standard-paper sheets for duplex booklets: 10/);
   assert.match(instructions,/Booklet page 3-4: Seerah & Tarbiyah \/ Learning report/);
   assert.equal(documentReads,5); // common sources and identical booklets reused
+  const whole=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[0],"full"));
+  assert.equal(whole.getPageCount(),10); // 1 individual + 7 departmental + 2 original dua pages
+  assert.deepEqual(landscape(whole).slice(0,8),[false,false,false,false,false,true,false,true]);
+  // Preview keeps the same academic page content and adds its private label.
+  const academic=await pdfLib.PDFDocument.create();
+  for(const page of await academic.copyPages(whole,[0,1,2,3,4,5,6,7]))academic.addPage(page);
+  const previewText=headers(academic);
+  assert.match(previewText[0],/Individual report/);
+  for(const page of previewText)assert.match(page,/PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION/);
+  assert.ok(previewText[1].includes(bundleFiles[0].label.toUpperCase()));
+  const previewBooklet=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[1],"booklet"));
+  assert.equal(previewBooklet.getPageCount(),3);
+  assert.ok(headers(previewBooklet).every(page=>page.includes("PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION")&&page.includes("SEERAH")&&!page.includes("ARABIC")));
+  const previewIndividual=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[0],"individual"));
+  assert.equal(previewIndividual.getPageCount(),1);
+  assert.match(headers(previewIndividual)[0],/PRIVATE ADMIN PREVIEW/);
+  assert.equal(createHash("sha256").update(await service.createReportGalleryPreview(workspace,items[0],"dua")).digest("hex"),metadata.DUA_GIFT_SHA256);
+
   for(const path of entries.filter(path=>path.endsWith(".pdf"))){
     const result=await pdfLib.PDFDocument.load(await zip.file(path).async("uint8array"));
     assert.ok(result.getPageCount()>0);
@@ -208,4 +226,39 @@ test("download is admin-only, same-origin, requires confirmation and rejects sta
   assert.match(response.headers.get("cache-control"),/private, no-store/);
   assert.match(response.headers.get("content-disposition"),/^attachment;/);
   assert.equal(generated,1);
+});
+
+test("gallery preview is active-admin only, scoped to a student and exact revision",async()=>{
+  let session=null,renders=0,revision="a".repeat(64),missing=false;
+  const route=load("src/app/admin/term-reporting/report-gallery/pdf/route.ts",{
+    "@/lib/auth/session":{getCurrentSession:async()=>session},
+    "@/lib/student-reports/live-data":{loadReportWorkspace:async campaign=>campaign==="campaign"?{campaign:{id:campaign}}:null},
+    "@/lib/student-reports/pakistan-print-pack":{
+      isReportGalleryView:value=>["full","individual","booklet","dua"].includes(value),
+      preparePrintSelection:async(workspace,ids)=>missing||ids[0]!=="student"?null:[{id:"student",revision}],
+      createReportGalleryPreview:async(workspace,item,view)=>{renders++;assert.equal(view,"full");assert.equal(item.id,"student");return new Uint8Array([1,2,3]);},
+    },
+  });
+  const req=(params={})=>new Request("https://genmumin.com/admin/term-reporting/report-gallery/pdf?"+new URLSearchParams({campaign:"campaign",student:"student",view:"full",revision,...params}));
+  for(const user of [null,{role:"TEACHER",status:"ACTIVE"},{role:"PARENT",status:"ACTIVE"},{role:"STUDENT",status:"ACTIVE"},{role:"ADMIN",status:"INACTIVE"}]){
+    session=user?{user}:null;assert.equal((await route.GET(req())).status,403);
+  }
+  session={user:{role:"ADMIN",status:"ACTIVE"}};
+  assert.equal((await route.GET(req({view:"unmarked"}))).status,400);
+  assert.equal((await route.GET(req({revision:"b".repeat(64)}))).status,409);
+  assert.equal((await route.GET(req({student:"not-eligible"}))).status,404);
+  missing=true;assert.equal((await route.GET(req())).status,404);missing=false;
+  assert.equal(renders,0);
+  const response=await route.GET(req({download:"1",finalPrint:"1"}));
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("content-disposition"),/^inline;/);
+  assert.match(response.headers.get("cache-control"),/private, no-store/);
+  assert.equal(response.headers.get("x-frame-options"),"SAMEORIGIN");
+  assert.equal(renders,1);
+  const dashboard=readFileSync("src/components/admin/student-reports/ReportWorkspace.tsx","utf8");
+  assert.match(dashboard,/All Student Reports Preview/);
+  const gallery=readFileSync("src/app/admin/term-reporting/report-gallery/page.tsx","utf8");
+  assert.match(gallery,/workspace.learners.filter/);
+  assert.match(gallery,/Whole report pack/);
+  assert.match(gallery,/Departmental booklet/);
 });
