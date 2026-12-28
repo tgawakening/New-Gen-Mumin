@@ -50,7 +50,10 @@ export default async function PakistanPrintPack({searchParams}:{searchParams:Pro
         {items.map(item=><article key={item.id} className="space-y-3 rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{item.name}</h3><span className={"rounded-full px-2 py-1 text-xs font-semibold "+(item.blockers.length?"bg-red-100 text-red-800":item.exceptions.length?"bg-amber-100 text-amber-900":"bg-emerald-100 text-emerald-900")}>{item.blockers.length?"Blocked":item.exceptions.length?"Admin decision required":"Ready for final approval"}</span></div>
           <p className="text-xs text-slate-600">Version {item.revision.slice(0,10)} · {item.approved}/{item.reviewerCount} current faculty approvals</p>
-          <ul className="space-y-1 text-sm"><li>Individual student report</li>{item.files.map(file=><li key={file.key}>{file.label}</li>)}</ul>
+          <ul className="space-y-2 text-sm">
+            <li className="font-semibold">01 · Individual student report <span className="block text-xs font-normal text-slate-600">Colour on matte A4</span></li>
+            {item.files.length>0&&<li><span className="font-semibold">02 · Combined departmental booklet</span><span className="block text-xs text-slate-600">Standard A4, double-sided · Includes these sections in order:</span><ol className="mt-1 list-decimal space-y-1 pl-5 text-xs">{item.files.map(file=><li key={file.key}>{file.label}</li>)}</ol></li>}
+          </ul>
           {item.blockers.length>0&&<ul className="list-disc space-y-1 rounded-lg bg-red-50 p-3 pl-7 text-xs text-red-900">{item.blockers.map(message=><li key={message}>{message}</li>)}</ul>}
           {item.exceptions.length>0&&<ul className="list-disc space-y-1 rounded-lg bg-amber-50 p-3 pl-7 text-xs text-amber-900">{item.exceptions.map(message=><li key={message}>{message}</li>)}</ul>}
           <details className="rounded-lg border p-3 text-xs"><summary className="cursor-pointer font-semibold">Preparation notes ({item.draft.draftWarnings?.length??0})</summary><ul className="mt-2 list-disc space-y-1 pl-4">{item.draft.draftWarnings?.map((message,index)=><li key={index}>{message}</li>)}</ul></details>
@@ -59,8 +62,8 @@ export default async function PakistanPrintPack({searchParams}:{searchParams:Pro
       </div>
       <div className="rounded-xl bg-[#eaf1ed] p-4 text-sm">
         <p className="font-semibold">ZIP contents</p>
-        <p className="mt-1">{items.length} student folders, {items.reduce((count,item)=>count+1+item.files.length,0)} individual and departmental PDFs, and printing instructions.</p>
-        {isDuaGiftTerm(workspace.campaign.term)&&<p className="mt-1">One shared original dua PDF, to print {items.length} times, double-sided on A4.</p>}
+        <p className="mt-1">{items.length} student folders, {items.length} individual reports and {items.filter(item=>item.files.length>0).length} combined departmental booklets. Printing instructions include the actual page counts and estimated duplex sheets.</p>
+        {isDuaGiftTerm(workspace.campaign.term)&&<p className="mt-1">One shared original dua PDF, to print {items.length} times on thicker double-sided A4 card.</p>}
       </div>
     </section>}
     {items&&<section className={panel}>
