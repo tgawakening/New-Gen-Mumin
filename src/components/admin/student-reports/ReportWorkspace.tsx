@@ -28,6 +28,8 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
         ].map(([label, value]) => <div key={label} className="rounded-xl border bg-slate-50 p-3"><div className="text-2xl font-bold">{value}</div><div className="text-sm">{label}</div></div>)}
       </div>
       <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/faculty-review?"+new URLSearchParams({campaign:workspace.campaign.id})}>Faculty review &amp; approval</Link>
+      <Link prefetch={false} className={button+" bg-[#214b4b] text-white"} href={path+"/pakistan-print-pack?"+new URLSearchParams({campaign:workspace.campaign.id})}>Pakistan Print Pack</Link>
+      <p className="text-xs text-slate-600">Select students, verify current report versions and export an approved watermark-free printing ZIP. No parent or student publication.</p>
       <Link prefetch={false} className={button} href={path+"/data-gaps?"+new URLSearchParams({campaign:workspace.campaign.id})}>Review missing records by learner</Link>
       {gift && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#c8d9c9] bg-[#f2f7f1] p-4">
         <div className="space-y-1"><h3 className="font-semibold text-[#214b4b]">Shared print attachment: Dua gift</h3><p className="text-sm text-slate-700">Included alongside every learner's report pack, independently of programme. {gift.description}.</p><p className="text-xs text-slate-600">Print one double-sided A4 sheet per learner, flipping on the long edge. Print separately from the report booklets.</p></div>
@@ -128,3 +130,4 @@ export async function ReportWorkspace({ campaign, selected }: { campaign?: strin
     </section>
   </>;
 }
+
