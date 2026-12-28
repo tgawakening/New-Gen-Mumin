@@ -57,6 +57,7 @@ export default async function PakistanPrintPack({searchParams}:{searchParams:Pro
           {item.blockers.length>0&&<ul className="list-disc space-y-1 rounded-lg bg-red-50 p-3 pl-7 text-xs text-red-900">{item.blockers.map(message=><li key={message}>{message}</li>)}</ul>}
           {item.exceptions.length>0&&<ul className="list-disc space-y-1 rounded-lg bg-amber-50 p-3 pl-7 text-xs text-amber-900">{item.exceptions.map(message=><li key={message}>{message}</li>)}</ul>}
           <details className="rounded-lg border p-3 text-xs"><summary className="cursor-pointer font-semibold">Preparation notes ({item.draft.draftWarnings?.length??0})</summary><ul className="mt-2 list-disc space-y-1 pl-4">{item.draft.draftWarnings?.map((message,index)=><li key={index}>{message}</li>)}</ul></details>
+          <Link prefetch={false} className="inline-flex rounded-lg bg-[#214b4b] px-3 py-2 text-sm font-semibold text-white" href={"/admin/term-reporting/report-gallery?"+new URLSearchParams({campaign,student:item.id})}>Preview whole print design</Link>
           <Link prefetch={false} className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold" href={"/admin/term-reporting/student-draft?"+new URLSearchParams({campaign,student:item.id})}>Open report preview</Link>
         </article>)}
       </div>
