@@ -83,7 +83,7 @@ const editions:Record<string,PrintLayout> = {
 /** Print the verified documents using the complete original content at the
  * widest practical size. Unknown replacements retain the full source page
  * rather than applying crop coordinates from an older document. */
-export async function createDepartmentPrintPdf(contents: Uint8Array, file: import("./packs").ReportPrintFile) {
+export async function createDepartmentPrintPdf(contents: Uint8Array, file: import("./packs").ReportPrintFile, options: {finalPrint?: boolean} = {}) {
   const source = await PDFDocument.load(contents);
   if (!Number.isInteger(file.firstPage) || !Number.isInteger(file.lastPage) || file.firstPage < 1 || file.lastPage > source.getPageCount() || file.lastPage < file.firstPage) throw new Error("Invalid document page range.");
   const result = await PDFDocument.create();
@@ -133,7 +133,7 @@ export async function createDepartmentPrintPdf(contents: Uint8Array, file: impor
       }
       if(y>h-bottom+.01) throw new Error("Reviewed document print content exceeds page margins.");
       page.drawLine({start:{x:side,y:27},end:{x:w-side,y:27},thickness:.5,color});
-      page.drawText("PRIVATE FACULTY REVIEW DRAFT",{x:side,y:14,size:7.5,font,color});
+      page.drawText(options.finalPrint ? "GEN-M | DEPARTMENTAL LEARNING" : "PRIVATE FACULTY REVIEW DRAFT",{x:side,y:14,size:7.5,font,color});
       const pageLabel=(i+1)+" / "+sheets.length;
       page.drawText(pageLabel,{x:w-side-font.widthOfTextAtSize(pageLabel,8),y:14,size:8,font,color});
     }
@@ -151,9 +151,10 @@ export async function createDepartmentPrintPdf(contents: Uint8Array, file: impor
     page.drawText(file.label.toUpperCase(),{x:16,y:h-20,size:8,font:bold,color});
     page.drawPage(embedded,{x:(w-width)/2,y:25+(h-58-height)/2,width,height});
     page.drawLine({start:{x:16,y:22},end:{x:w-16,y:22},thickness:.5,color});
-    page.drawText("GEN-M | PRIVATE ADMIN DRAFT",{x:16,y:10,size:7.5,font,color});
+    page.drawText(options.finalPrint ? "GEN-M | DEPARTMENTAL LEARNING" : "GEN-M | PRIVATE ADMIN DRAFT",{x:16,y:10,size:7.5,font,color});
     const pageLabel=(index-file.firstPage+2)+" / "+count;
     page.drawText(pageLabel,{x:w-16-font.widthOfTextAtSize(pageLabel,8),y:10,size:8,font,color});
   }
   return result.save();
 }
+
