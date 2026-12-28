@@ -73,12 +73,24 @@ test("actual print layout retains student identification in final and excludes d
   assert.match(final,/PRIVATE STUDENT RECORD/);
   assert.match(final,/Fictional learner A/);
 });
-test("ZIP has separate student folders, correct class files, one original dua, and optional dispatch PDF",async()=>{
-  const pdf=await pdfLib.PDFDocument.create();pdf.addPage([595.28,841.89]).drawText("Class curriculum");
-  const source=await pdf.save(), hash=createHash("sha256").update(source).digest("hex");
+test("ZIP compiles each learner's matching departments in order without extra pages or draft marks",async()=>{
+  const sources=new Map(), docs=[];
+  for(const [key,landscapePages] of [
+    ["arabic-shared-report",[false]],["arabic-shared-planner",[false]],
+    ["seerah-report",[false,false]],["seerah-planner",[true]],["life-skills",[false,true]]
+  ]){
+    const pdf=await pdfLib.PDFDocument.create();
+    for(const [i,landscape] of landscapePages.entries())pdf.addPage(landscape?[841.89,595.28]:[595.28,841.89]).drawText(key+" page "+(i+1));
+    const bytes=await pdf.save(), sha256=createHash("sha256").update(bytes).digest("hex");
+    sources.set(key,{sha256,contents:bytes});
+    docs.push({packKey:key,fileName:key+".pdf",sha256,pageCount:landscapePages.length});
+  }
+  const main=await pdfLib.PDFDocument.create();main.addPage([595.28,841.89]).drawText("Individual report");
+  const source=await main.save();
   let documentReads=0;
-  const db={termReportDocument:{findUnique:async()=>{documentReads++;return {sha256:hash,contents:source};}}};
-  const demoFiles=files.map(file=>({...file,sha256:hash}));
+  const db={termReportDocument:{findUnique:async({where})=>{documentReads++;return sources.get(where.campaignId_packKey.packKey);}}};
+  const bundleDraft={...baseDraft,enrolledDepartments:["arabic","seerah","life-skills"],arabicPack:"shared"};
+  const bundleFiles=packs.reportPrintFiles(bundleDraft,docs), seerahFiles=packs.reportPrintFiles(baseDraft,docs);
   const service=load("src/lib/student-reports/pakistan-print-pack.ts",{
     "node:crypto":{createHash},jszip:JSZip,"pdf-lib":pdfLib,"@/lib/db":{db},"./live-data":{},
     "./readiness":readiness,"./packs":packs,"./review-version":version,
@@ -86,19 +98,52 @@ test("ZIP has separate student folders, correct class files, one original dua, a
     "./append-packs":append,"./dua-gift":metadata,"./dua-gift-pdf":gift,"./print-approval":approval,
   });
   const workspace={campaign:{id:"campaign",term}};
-  const zipBytes=await service.createPakistanPrintZip(workspace,[{id:"a",name:"Student A",draft:baseDraft,files:demoFiles,blockers:[]},{id:"b",name:"Student B",draft:{...baseDraft,student:{id:"b",name:"Student B"}},files:[],blockers:[]}],source);
-  const zip=await JSZip.loadAsync(zipBytes);
+  const items=[
+    {id:"a",name:"Student A",draft:bundleDraft,files:bundleFiles,blockers:[]},
+    {id:"b",name:"Student B",draft:{...baseDraft,student:{id:"b",name:"Student B"}},files:seerahFiles,blockers:[]},
+    {id:"c",name:"Student C",draft:{...bundleDraft,student:{id:"c",name:"Student C"}},files:bundleFiles,blockers:[]},
+  ];
+  const zip=await JSZip.loadAsync(await service.createPakistanPrintZip(workspace,items,source));
   const entries=Object.keys(zip.files).filter(key=>!zip.files[key].dir);
-  assert.equal(entries.length,7);
-  assert.ok(entries.includes("01_Student-A/01_Individual_Report.pdf"));
-  assert.ok(entries.includes("01_Student-A/02_seerah-report-report.pdf"));
-  assert.ok(entries.includes("01_Student-A/03_seerah-planner-planner.pdf"));
-  assert.ok(entries.includes("02_Student-B/01_Individual_Report.pdf"));
-  assert.ok(!entries.some(entry=>entry.startsWith("02_Student-B/02_")));
+  assert.equal(entries.length,9);
+  for(const folder of ["01_Student-A","02_Student-B","03_Student-C"]){
+    assert.deepEqual(entries.filter(entry=>entry.startsWith(folder+"/")),[
+      folder+"/01_Individual_Report.pdf",folder+"/02_Combined_Departmental_Booklet.pdf"
+    ]);
+  }
+  const booklet=async folder=>pdfLib.PDFDocument.load(await zip.file(folder+"/02_Combined_Departmental_Booklet.pdf").async("uint8array"));
+  const all=await booklet("01_Student-A"),seerah=await booklet("02_Student-B"),other=await booklet("03_Student-C");
+  assert.equal(all.getPageCount(),7);assert.equal(seerah.getPageCount(),3);assert.equal(other.getPageCount(),7);
+  const landscape=doc=>doc.getPages().map(page=>page.getWidth()>page.getHeight());
+  assert.deepEqual(landscape(all),[false,false,false,false,true,false,true]);
+  assert.deepEqual(landscape(seerah),[false,false,true]);
+  // The rendered PDF section headers are written as hex text in their page
+  // content streams. Copying the pages must preserve these and the final footer.
+  const headers=doc=>doc.getPages().map(page=>{
+    const contents=page.node.Contents();
+    let streamText="";
+    for(let i=0;i<contents.size();i++){
+      const raw=doc.context.lookup(contents.get(i));
+      streamText+=Buffer.from(pdfLib.decodePDFRawStream(raw).decode()).toString("ascii");
+    }
+    return [...streamText.matchAll(/<([0-9A-Fa-f]+)> Tj/g)].map(match=>Buffer.from(match[1],"hex").toString("latin1")).join("\n");
+  });
+  const text= headers(all);
+  const expected=[bundleFiles[0].label,bundleFiles[1].label,bundleFiles[2].label,bundleFiles[2].label,bundleFiles[3].label,bundleFiles[4].label,bundleFiles[4].label];
+  for(const [i,label] of expected.entries()){
+    assert.ok(text[i].includes(label.toUpperCase()));
+    assert.ok(text[i].includes("GEN-M | DEPARTMENTAL LEARNING"));
+    assert.doesNotMatch(text[i],/PRIVATE ADMIN DRAFT|FACULTY REVIEW DRAFT/);
+  }
+  assert.ok(headers(seerah).every(page=>page.includes("SEERAH")&&!page.includes("ARABIC")&&!page.includes("LIFE SKILLS")));
   assert.ok(entries.includes("Dispatch/Gen-M_Pakistan_Dispatch_List.pdf"));
   assert.equal(createHash("sha256").update(await zip.file("Shared/"+metadata.DUA_GIFT_FILENAME).async("nodebuffer")).digest("hex"),metadata.DUA_GIFT_SHA256);
-  assert.match(await zip.file("00_Print_Instructions.txt").async("string"),/print 2 copies/);
-  assert.equal(documentReads,2);
+  const instructions=await zip.file("00_Print_Instructions.txt").async("string");
+  assert.match(instructions,/print 3 copies/);
+  assert.match(instructions,/3 combined departmental booklets: 17 printed sides/);
+  assert.match(instructions,/Minimum standard-paper sheets for duplex booklets: 10/);
+  assert.match(instructions,/Booklet page 3-4: Seerah & Tarbiyah \/ Learning report/);
+  assert.equal(documentReads,5); // common sources and identical booklets reused
   for(const path of entries.filter(path=>path.endsWith(".pdf"))){
     const result=await pdfLib.PDFDocument.load(await zip.file(path).async("uint8array"));
     assert.ok(result.getPageCount()>0);
