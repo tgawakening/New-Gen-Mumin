@@ -111,7 +111,7 @@ class PageFlow {
     if (header.length > 2) header = ["ACADEMIC TERM"];
     header.forEach((line, i) => p.text(line, RIGHT, 34 + i * 11, headerSize, "bold", palette.teal, "right"));
     p.text(this.data.mode === "demonstration" ? "DEMO • FICTIONAL LEARNER" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), RIGHT, header.length > 1 ? 58 : 47, 7, "bold", palette.muted, "right");
-    if (this.data.draft) {
+    if (this.data.mode === "student") {
       const lines = wrapText(this.data.student.name, 220, 7.5, "bold");
       // Identify the learner on continuation pages as well as the first page.
       p.lines(lines.slice(0, 2), 122, 59, 7.5, "bold", palette.teal, 9);
@@ -763,7 +763,7 @@ function communityPage(flow: PageFlow, data: StudentReportData) {
     p.rect(M, 0, W, height, palette.paleTeal, palette.border, 7);
     p.text("QABILA", M+12, 19, 8, "bold", palette.muted);
     p.lines(n, M+12, 37, 13, "bold", palette.teal, 17);
-    p.text(data.mode === "demonstration" ? "ROLE DURING TERM (DEMO)" : (data.draft ? "CURRENT RECORDED ROLE" : "ROLE DURING TERM"), RIGHT-12, 19, 8, "bold", palette.muted, "right");
+    p.text(data.mode === "demonstration" ? "ROLE DURING TERM (DEMO)" : "CURRENT RECORDED ROLE", RIGHT-12, 19, 8, "bold", palette.muted, "right");
     r.forEach((line, i) => p.text(line, RIGHT-12, 36+i*15, 11, "bold", palette.ink, "right"));
     flow.add(p.block(height), off ? 7 : 0);
   }
@@ -1139,3 +1139,4 @@ export function layoutStudentReport(data: StudentReportData, appendedPageCount =
   };
   return options.filter(option=>option.pages.length<=limit).sort((a,b)=>a.pages.length-b.pages.length||cost(a)-cost(b))[0].pages;
 }
+
