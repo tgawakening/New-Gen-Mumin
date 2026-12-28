@@ -64,9 +64,32 @@ export async function validateDispatchPdf(file: File): Promise<Uint8Array> {
 }
 
 const MAX_ARCHIVE_BYTES=80*1024*1024;
-function departmentFilename(file: ReportPrintFile, index: number) {
-  const label=file.key.replace(/:/g,"-");
-  return String(index+2).padStart(2,"0")+"_"+safePrintName(label)+".pdf";
+const BOOKLET_FILENAME="02_Combined_Departmental_Booklet.pdf";
+type BookletSection={label:string;firstPage:number;lastPage:number};
+type DepartmentBooklet={bytes:Uint8Array;pageCount:number;sections:BookletSection[]};
+
+/** Copy finished, approved pages rather than reflowing their text or
+ * flattening them to images. Mixed portrait/landscape A4 pages retain their
+ * original media boxes, rotation and readable section headers. No separator
+ * sheets, additional covers, or intentionally blank pages are inserted. */
+async function compileDepartmentBooklet(files:ReportPrintFile[],render:(file:ReportPrintFile)=>Promise<Uint8Array>):Promise<DepartmentBooklet>{
+  if(!files.length)throw new Error("No departmental pages to compile.");
+  const document=await PDFDocument.create();
+  document.setTitle("Gen-M | Departmental Learning & Next-Term Curriculum");
+  const sections:BookletSection[]=[];
+  // reportPrintFiles supplies the approved Arabic, Seerah, Life Skills order,
+  // with each department's learning report followed by its next-term planner.
+  // Do not independently sort, deduplicate pages, or guess at planner splits.
+  for(const file of files){
+    const source=await PDFDocument.load(await render(file));
+    if(!source.getPageCount())throw new Error("Empty departmental document.");
+    const firstPage=document.getPageCount()+1;
+    const pages=await document.copyPages(source,source.getPageIndices());
+    for(const page of pages)document.addPage(page);
+    sections.push({label:file.label,firstPage,lastPage:document.getPageCount()});
+  }
+  const pageCount=document.getPageCount();
+  return {bytes:await document.save(),pageCount,sections};
 }
 
 /** The same private data and class-specific renderer as the reviewed draft.
@@ -76,6 +99,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
   if (!items.length || items.some(item=>item.blockers.length)) throw new Error("Print selection not ready.");
   const zip=new JSZip();
   const rendered=new Map<string,Uint8Array>();
+  const booklets=new Map<string,DepartmentBooklet>();
   let totalBytes=0;
   const add=(path:string,contents:Uint8Array)=>{
     totalBytes+=contents.byteLength;
@@ -83,7 +107,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     zip.file(path,contents);
   };
   const departmentPdf=async(file:ReportPrintFile)=>{
-    const cacheKey=file.key+":"+file.sha256;
+    const cacheKey=JSON.stringify(file);
     const cached=rendered.get(cacheKey);
     if(cached)return cached;
     const stored=await db.termReportDocument.findUnique({where:{campaignId_packKey:{campaignId:workspace.campaign.id,packKey:file.packKey}},select:{sha256:true,contents:true}});
@@ -94,23 +118,51 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
   };
   const instructionLines=[
     "GEN-M | Pakistan print pack",workspace.campaign.term.title,
-    items.length+" individual student packs. Print on A4 using the orientation of each PDF.",
-    "Main individual reports: full colour, good-quality matte paper.",
-    "Departmental reports and planners: separate booklets on standard A4 paper.",
-    "Print one complete sample pack and obtain approval before printing the remaining copies.",
-    "Keep each student's files together. Do not interchange student-specific reports.",
+    items.length+" individual student packs.",
+    "",
+    "PRINTING AND ASSEMBLY",
+    "01 Individual report: full colour on good-quality matte A4 paper (120-160 GSM recommended). Confirm the paper and whether the main report is single- or double-sided with the organiser.",
+    "02 Combined departmental booklet: standard A4 paper (80-100 GSM recommended), double-sided to reduce paper usage. Keep one booklet per learner, in the PDF page order.",
+    "The booklet preserves the source portrait and landscape layouts. Use A4 with auto orientation/centre and fit to printable area without cropping; verify duplex flip direction on the sample, especially where orientation changes.",
+    "Use simple stapling or suitable binding for the booklet. Do not add cover sheets, blank pages or separate departmental bindings. Obtain approval for any grayscale printing.",
+    "Print one complete sample pack and obtain approval before printing the remaining copies. Request a quote by printed side, paper, binding and courier.",
+    "Keep the individual report and matching departmental booklet together, with one shared dua sheet per learner. Group sibling packs into one parcel only when the dispatch list specifies the same household.",
     "Private student information: share only with authorised printing and delivery staff.",
-    "", "Student folders:",
+    "", "STUDENT FOLDERS AND EXACT PDF PAGE COUNTS",
   ];
+  let mainPages=0,departmentPages=0,minimumDepartmentSheets=0,bookletCount=0;
   for(const [index,item] of items.entries()){
     const folder=String(index+1).padStart(2,"0")+"_"+safePrintName(item.name);
-    const individual="01_Individual_Report.pdf";
-    add(folder+"/"+individual,new Uint8Array(createStudentReportPdf({...item.draft,draft:false,draftWarnings:undefined})));
-    instructionLines.push(folder+" ("+(item.files.length+1)+" report PDFs)");
-    for(const [fileIndex,file] of item.files.entries()){
-      add(folder+"/"+departmentFilename(file,fileIndex),await departmentPdf(file));
-    }
+    const individual=new Uint8Array(createStudentReportPdf({...item.draft,draft:false,draftWarnings:undefined}));
+    const individualPages=(await PDFDocument.load(individual)).getPageCount();
+    add(folder+"/01_Individual_Report.pdf",individual);
+    mainPages+=individualPages;
+    instructionLines.push("",folder,"  Individual report: "+individualPages+" pages");
+    if(item.files.length){
+      // Identical enrolled class packs may be reused within this request, but
+      // the ZIP still includes a separate copy inside each student's folder.
+      const key=JSON.stringify(item.files);
+      let booklet=booklets.get(key);
+      if(!booklet){
+        booklet=await compileDepartmentBooklet(item.files,departmentPdf);
+        booklets.set(key,booklet);
+      }
+      add(folder+"/"+BOOKLET_FILENAME,booklet.bytes);
+      bookletCount++;
+      departmentPages+=booklet.pageCount;
+      minimumDepartmentSheets+=Math.ceil(booklet.pageCount/2);
+      instructionLines.push("  Combined departmental booklet: "+booklet.pageCount+" pages (minimum "+Math.ceil(booklet.pageCount/2)+" duplex sheets)");
+      for(const section of booklet.sections){
+        const range=section.firstPage===section.lastPage?String(section.firstPage):section.firstPage+"-"+section.lastPage;
+        instructionLines.push("    Booklet page "+range+": "+section.label);
+      }
+    }else instructionLines.push("  No departmental booklet in this pack.");
   }
+  instructionLines.push("", "PRINT QUOTE TOTALS",
+    items.length+" individual report PDFs: "+mainPages+" printed sides.",
+    bookletCount+" combined departmental booklets: "+departmentPages+" printed sides.",
+    "Minimum standard-paper sheets for duplex booklets: "+minimumDepartmentSheets+". Actual sheet usage depends on printer duplex settings and orientation changes; check the sample. Main reports and dua are separate paper types."
+  );
   if(isDuaGiftTerm(workspace.campaign.term)){
     add("Shared/"+DUA_GIFT_FILENAME,new Uint8Array(originalDuaGiftPdf()));
     instructionLines.push("", "Shared dua: print "+items.length+" copies of the original two-page PDF on portrait A4, double-sided, flip on long edge. Use thick matte card if agreed. Include one sheet per learner.");
