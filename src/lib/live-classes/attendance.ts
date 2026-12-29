@@ -1,5 +1,5 @@
 import "server-only";
-import { ATTENDANCE_POINTS, attendanceDayKey, connectedMinutes } from "@/lib/live-classes/attendance-policy";
+import { ATTENDANCE_POINTS, attendanceDayKey, connectedMinutes, connectedSeconds, qualifiesForAttendancePoints, scheduledAttendanceSeconds, usesVerifiedAttendancePolicy } from "@/lib/live-classes/attendance-policy";
 
 import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 
@@ -80,7 +80,7 @@ async function syncAttendanceRecord(scheduleId: string, studentId: string, sessi
   dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
   const attendanceDay = pointDayKey(sessionDate);
   const [schedule, intervals] = await Promise.all([
-    db.classSchedule.findUnique({ where: { id: scheduleId }, select: { id: true, title: true, programId: true, program: { select: { title: true } } } }),
+    db.classSchedule.findUnique({ where: { id: scheduleId }, select: { id: true, title: true, programId: true, startTime: true, endTime: true, program: { select: { title: true } } } }),
     db.zoomAttendanceInterval.findMany({
       where: { scheduleId, studentId, joinedAt: { gte: dayStart, lt: dayEnd } },
       orderBy: { joinedAt: "asc" },
@@ -96,25 +96,33 @@ async function syncAttendanceRecord(scheduleId: string, studentId: string, sessi
   const closed = intervals.filter((item) => item.leftAt);
   const leftAt = closed.length ? new Date(Math.max(...closed.map((item) => item.leftAt!.getTime()))) : null;
   const durationMinutes = connectedMinutes(intervals);
+  const verifiedPolicy = usesVerifiedAttendancePolicy(sessionDate);
   const occurrence = await db.liveClassSessionOccurrence.findFirst({
-    where: { scheduleId, startedAt: { gte: dayStart, lt: dayEnd } },
+    where: { scheduleId, startedAt: { gte: dayStart, lt: dayEnd }, ...(verifiedPolicy ? { source: "zoom-webhook" } : {}) },
     orderBy: { startedAt: "asc" },
-    select: { startedAt: true },
+    select: { startedAt: true, endedAt: true },
   });
+  const scheduledSeconds = scheduledAttendanceSeconds(schedule.startTime, schedule.endTime);
+  const verifiedSeconds = occurrence ? connectedSeconds(intervals, { start: occurrence.startedAt, end: occurrence.endedAt }) : 0;
+  const eligible = !verifiedPolicy || qualifiesForAttendancePoints(verifiedSeconds, scheduledSeconds);
   const membership = await ensureStudentHouseMembership(studentId);
   await db.$transaction(async (tx) => {
     await lockAttendanceStudent(tx, studentId);
     const existing = await tx.attendanceRecord.findFirst({ where: { scheduleId, studentId, attendanceDay }, orderBy: { updatedAt: "desc" } });
+    // Never overwrite an explicit staff correction with a later automatic report.
+    if (verifiedPolicy && existing && (existing.source?.startsWith("admin-recovery") || existing.source === "manual")) return;
     const data = {
       enrollmentId: enrollment.id, studentId, scheduleId,
       lessonDate: occurrence?.startedAt ?? joinedAt, attendanceDay,
       status: "PRESENT" as const,
-      note: `Automatically tracked from Zoom (${durationMinutes} minutes).`,
+      note: verifiedPolicy
+        ? `Zoom connection: ${durationMinutes} minutes. ${eligible ? "50% attendance requirement met." : "Points pending the 50% verified attendance requirement."}`
+        : `Automatically tracked from Zoom (${durationMinutes} minutes).`,
       joinedAt, leftAt, durationMinutes, source: "zoom", markedByUserId: null,
     };
     if (existing) await tx.attendanceRecord.update({ where: { id: existing.id }, data });
     else await tx.attendanceRecord.create({ data });
-    if (occurrence) {
+    if (occurrence && eligible) {
       const state = await attendancePointState(tx, studentId, schedule, occurrence.startedAt);
       const delta = Math.max(0, ATTENDANCE_POINTS - state.parentBalance - state.verifiedBalance);
       if (delta) await tx.housePointLedger.create({ data: {
@@ -175,7 +183,7 @@ export async function recordZoomParticipantLeft(scheduleId: string, event: Parti
   if (!interval) {
     const joined = await recordZoomParticipantJoined(scheduleId, {
       ...event,
-      occurredAt: new Date(event.occurredAt.getTime() - Math.max(0, event.durationSeconds ?? 0) * 1000),
+      occurredAt: event.joinedAt ?? new Date(event.occurredAt.getTime() - Math.max(0, event.durationSeconds ?? 0) * 1000),
     });
     const durationSeconds = Math.max(0, event.durationSeconds ?? Math.round((event.occurredAt.getTime() - joined.joinedAt.getTime()) / 1000));
     const updated = await db.zoomAttendanceInterval.update({ where: { id: joined.id }, data: { leftAt: event.occurredAt, durationSeconds } });
@@ -215,6 +223,10 @@ export async function reconcileZoomParticipantReport(scheduleId: string, meeting
 }
 
 export async function closeOpenZoomAttendanceIntervals(scheduleId: string, meetingId: string, endedAt: Date) {
+  if (usesVerifiedAttendancePolicy(endedAt)) {
+    await markRosterAbsences(scheduleId, endedAt);
+    return;
+  }
   const open = await db.zoomAttendanceInterval.findMany({ where: { scheduleId, meetingId, leftAt: null } });
   for (const interval of open) {
     const durationSeconds = Math.max(0, Math.round((endedAt.getTime() - interval.joinedAt.getTime()) / 1000));

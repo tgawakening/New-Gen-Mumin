@@ -101,3 +101,25 @@ In the Zoom web portal, configure these settings for the teacher users or lock t
 - Cloud recording: enable `Record active speaker with shared screen`, `Record gallery view with shared screen`, and `Record shared screen separately`.
 
 A teacher should use `Start as host` for a meeting assigned to their Zoom user. `Join as member` is only a participant fallback; it does not grant host controls and cannot overcome a meeting owned by another host who already has a meeting running.
+
+## Dedicated attendance app and January 2027 policy
+
+The attendance-only Server-to-Server OAuth app does not need the existing recording or meeting-creation credentials. Never replace existing `ZOOM_*` secrets with the new attendance app's values. Configure these server-side encrypted variables using regenerated credentials:
+
+- `ZOOM_ATTENDANCE_ACCOUNT_ID`
+- `ZOOM_ATTENDANCE_CLIENT_ID`
+- `ZOOM_ATTENDANCE_CLIENT_SECRET`
+- `ZOOM_ATTENDANCE_WEBHOOK_SECRET_TOKEN`
+- `ZOOM_ATTENDANCE_WEBHOOK_ACTIVE=false` (initially)
+
+Dedicated event notification endpoint: `https://genmumin.com/api/zoom/webhook?integration=attendance`
+
+After deploying, validate that URL in the dedicated Zoom app using its secret token.
+Subscribe to Meeting started, Meeting ended, Participant/host joined meeting, and Participant/host left meeting.
+Keep the existing recording app's webhook and cloud-recording permissions unchanged.
+Use the authenticated admin Zoom diagnostics at `/api/admin/zoom/diagnostics` to verify participant access.
+When all credentials, scopes, and event subscriptions are verified, set `ZOOM_ATTENDANCE_WEBHOOK_ACTIVE=true` and restart the web service. This flag routes attendance events to the dedicated app; old recording events still work. To return attendance events to the original app, set the flag false.
+
+From 5 January 2027 (Pakistan time), an authenticated portal join only records intent, not a point award. A matched Zoom learner must have closed, non-overlapping connection intervals covering at least half the scheduled class duration. Early entry before Zoom starts and disconnected gaps do not qualify. Missing leave events are not assumed to last until meeting end. Short verified visits remain participation records without automatic points. Unmatched learners remain unconfirmed; obtain verified evidence through existing admin attendance recovery. Parent self-confirmation remains limited to historical dates. Existing points are not recalculated. One award of 25 points is retained per attendance requirement, including alternative same-day slots.
+
+Test a 60-minute meeting with a learner attending 29m59s (no award), another attending 30m (25 points), a reconnect, shared family device, direct Zoom link, wrong-programme learner, and a recording from the original app. Retry participant reports after the meeting if Zoom has not generated them yet. The short automatic retry window and recording reconciliation do not replace review of incomplete or delayed reports.

@@ -15,12 +15,17 @@ import {
   isLiveClassVisibleToStudents,
 } from "@/lib/live-classes/service";
 
-function webhookSecret() {
-  return env.success ? env.data.ZOOM_WEBHOOK_SECRET_TOKEN : undefined;
+function attendanceIntegration(request: NextRequest) {
+  return request.nextUrl.searchParams.get("integration") === "attendance";
 }
 
-function hashWithSecret(value: string) {
-  const secret = webhookSecret();
+function webhookSecret(request: NextRequest) {
+  if (!env.success) return undefined;
+  return attendanceIntegration(request) ? env.data.ZOOM_ATTENDANCE_WEBHOOK_SECRET_TOKEN : env.data.ZOOM_WEBHOOK_SECRET_TOKEN;
+}
+
+function hashWithSecret(request: NextRequest, value: string) {
+  const secret = webhookSecret(request);
   if (!secret) return null;
   return createHmac("sha256", secret).update(value).digest("hex");
 }
@@ -81,14 +86,14 @@ async function hasDriveRecordingColumns() {
 }
 
 function verifyZoomSignature(request: NextRequest, rawBody: string) {
-  const secret = webhookSecret();
+  const secret = webhookSecret(request);
   if (!secret) return false;
 
   const timestamp = request.headers.get("x-zm-request-timestamp");
   const signature = request.headers.get("x-zm-signature");
-  if (!timestamp || !signature) return false;
+  if (!timestamp || !signature || !/^\d+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
 
-  const expected = `v0=${hashWithSecret(`v0:${timestamp}:${rawBody}`)}`;
+  const expected = `v0=${hashWithSecret(request, `v0:${timestamp}:${rawBody}`)}`;
   const left = Buffer.from(signature);
   const right = Buffer.from(expected);
   return left.length === right.length && timingSafeEqual(left, right);
@@ -96,7 +101,10 @@ function verifyZoomSignature(request: NextRequest, rawBody: string) {
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
-  const payload = JSON.parse(rawBody) as {
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawBody); } catch { return NextResponse.json({ error: "Invalid JSON." }, { status: 400 }); }
+  if (!parsed || typeof parsed !== "object") return NextResponse.json({ error: "Invalid payload." }, { status: 400 });
+  const payload = parsed as {
     event?: string;
     payload?: {
       plainToken?: string;
@@ -107,6 +115,7 @@ export async function POST(request: NextRequest) {
         join_url?: string;
         host_email?: string;
         end_time?: string;
+        start_time?: string;
         participant?: {
           id?: string;
           user_id?: string;
@@ -130,15 +139,23 @@ export async function POST(request: NextRequest) {
   };
 
   if (payload.event === "endpoint.url_validation" && payload.payload?.plainToken) {
-    return NextResponse.json({
-      plainToken: payload.payload.plainToken,
-      encryptedToken: hashWithSecret(payload.payload.plainToken),
-    });
+    const encryptedToken = hashWithSecret(request, payload.payload.plainToken);
+    if (!encryptedToken) return NextResponse.json({ error: "Webhook is not configured." }, { status: 503 });
+    return NextResponse.json({ plainToken: payload.payload.plainToken, encryptedToken });
   }
 
   if (!verifyZoomSignature(request, rawBody)) {
     return NextResponse.json({ error: "Invalid Zoom webhook signature." }, { status: 401 });
   }
+
+  // Validate the new endpoint before switching event processing. The old app
+  // remains responsible for recording events even after the attendance cutover.
+  const attendanceEvent = ["meeting.started", "meeting.ended", "meeting.participant_joined", "meeting.participant_left"].includes(payload.event ?? "");
+  const dedicatedActive = env.success && env.data.ZOOM_ATTENDANCE_WEBHOOK_ACTIVE === "true"
+    && !!env.data.ZOOM_ATTENDANCE_ACCOUNT_ID && !!env.data.ZOOM_ATTENDANCE_CLIENT_ID
+    && !!env.data.ZOOM_ATTENDANCE_CLIENT_SECRET && !!env.data.ZOOM_ATTENDANCE_WEBHOOK_SECRET_TOKEN;
+  if (attendanceIntegration(request) && (!dedicatedActive || !attendanceEvent)) return NextResponse.json({ received: true, ignored: "attendance-integration-not-active-or-event-not-enabled" });
+  if (!attendanceIntegration(request) && dedicatedActive && attendanceEvent) return NextResponse.json({ received: true, ignored: "dedicated-attendance-integration" });
 
   const meetingId = payload.payload?.object?.id ? String(payload.payload.object.id) : null;
   if (!meetingId) {
@@ -176,7 +193,24 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  const schedule = schedules[0];
+  const eventObject = payload.payload?.object;
+  const eventDate = new Date(eventObject?.start_time ?? eventObject?.participant?.join_time ?? eventObject?.participant?.leave_time ?? eventObject?.end_time ?? Date.now());
+  if (!Number.isFinite(eventDate.getTime())) return NextResponse.json({ error: "Invalid event time." }, { status: 400 });
+  const normalized = (value?: string | null) => (value ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const relevant = schedules.filter(item => !hasScheduleEnded(item, eventDate.getTime()) && (!item.startsOn || item.startsOn <= eventDate));
+  const topic = normalized(eventObject?.topic);
+  const host = eventObject?.host_email?.trim().toLowerCase();
+  let candidates = relevant;
+  const byTopic = topic ? candidates.filter(item => normalized(cleanLiveClassTitle(item.title)) === topic) : [];
+  if (byTopic.length) candidates = byTopic;
+  const byHost = host ? candidates.filter(item => item.teacher.user.email.trim().toLowerCase() === host) : [];
+  if (byHost.length) candidates = byHost;
+  const attendanceWrite = payload.event === "meeting.participant_joined" || payload.event === "meeting.participant_left" || payload.event === "meeting.ended";
+  if (attendanceWrite && candidates.length !== 1) {
+    console.warn("Ignored Zoom attendance event with no unique class mapping", { meetingId, candidateCount: candidates.length });
+    return NextResponse.json({ received: true, ignored: "ambiguous-or-inactive-schedule" });
+  }
+  const schedule = attendanceWrite ? candidates[0] : schedules[0];
   if (!schedule) {
     return NextResponse.json({ received: true });
   }
@@ -203,6 +237,7 @@ export async function POST(request: NextRequest) {
       name: participant.user_name,
       occurredAt: participant.leave_time ? new Date(participant.leave_time) : new Date(),
       durationSeconds: participant.duration,
+      joinedAt: participant.join_time ? new Date(participant.join_time) : undefined,
     });
     return NextResponse.json({ received: true });
   }
@@ -228,19 +263,24 @@ export async function POST(request: NextRequest) {
     });
     for (const admin of admins) users.set(admin.id, "admin");
 
+    let newStarts = 0;
     for (const matchingSchedule of startedSchedules) {
-      await recordLiveClassSessionOccurrence({
+      const created = await recordLiveClassSessionOccurrence({
         scheduleId: matchingSchedule.id,
         teacherUserId: matchingSchedule.teacher.user.id,
         meetingId,
         source: "zoom-webhook",
+        startedAt: eventObject?.start_time ? new Date(eventObject.start_time) : undefined,
       });
+      if (created === false) continue;
+      newStarts++;
       await notifyRosteredUsersClassStarted(matchingSchedule.id);
       users.set(matchingSchedule.teacher.user.id, "teacher");
 
 
     }
 
+    if (!newStarts) return NextResponse.json({ received: true, duplicate: true });
     const title = cleanLiveClassTitle(startedSchedules[0].title);
     await db.notification.createMany({
       data: [...users.entries()].map(([userId, role]) => ({
@@ -260,23 +300,39 @@ export async function POST(request: NextRequest) {
 
   if (payload.event === "meeting.ended") {
     const endedAt = payload.payload?.object?.end_time ? new Date(payload.payload.object.end_time) : new Date();
-    for (const matchingSchedule of schedules) {
+    for (const matchingSchedule of candidates) {
+      // The end event contains the actual meeting start; recover a missed start
+      // without guessing the duration or sending a late class-start reminder.
+      if (eventObject?.start_time) await recordLiveClassSessionOccurrence({
+        scheduleId: matchingSchedule.id, teacherUserId: matchingSchedule.teacher.user.id,
+        meetingId, startedAt: new Date(eventObject.start_time), source: "zoom-webhook",
+      });
       await recordLiveClassSessionEnd({
         scheduleId: matchingSchedule.id,
         meetingId,
         endedAt,
+        startedAt: eventObject?.start_time ? new Date(eventObject.start_time) : undefined,
       });
     }
     await closeOpenZoomAttendanceIntervals(schedule.id, meetingId, endedAt);
     after(async () => {
-      await reconcileZoomParticipantReport(schedule.id, meetingId, payload.payload?.object?.uuid).catch((error) => console.error("Post-meeting attendance reconciliation failed", error));
+      // Reports can lag the end webhook. Retry briefly; recording completion
+      // provides a further reconciliation opportunity without inventing duration.
+      for (const delay of [0, 2000, 5000, 10000]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        try {
+          if (await reconcileZoomParticipantReport(schedule.id, meetingId, payload.payload?.object?.uuid)) return;
+        } catch (error) {
+          if (delay === 10000) console.error("Post-meeting attendance reconciliation failed", error);
+        }
+      }
     });
 
     return NextResponse.json({ received: true });
   }
 
   if (payload.event === "recording.completed") {
-    await reconcileZoomParticipantReport(schedule.id, meetingId, payload.payload?.object?.uuid).catch((error) => console.error("Unable to reconcile Zoom attendance", error));
+    if (candidates.length === 1) await reconcileZoomParticipantReport(candidates[0].id, meetingId, payload.payload?.object?.uuid).catch((error) => console.error("Unable to reconcile Zoom attendance", error));
     const primaryFile = choosePrimaryRecordingFile(payload.payload?.object?.recording_files ?? []);
     if (!primaryFile) {
       return NextResponse.json({ received: true, recordings: 0 });

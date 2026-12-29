@@ -1,5 +1,30 @@
 /** One award contributes equally to the learner and their Qabila. */
 export const ATTENDANCE_POINTS = 25;
+export const VERIFIED_ATTENDANCE_START_DAY = "2027-01-05";
+export const ATTENDANCE_MINIMUM_FRACTION = 0.5;
+
+/** Keep previously issued points and historical recovery rules unchanged. */
+export function usesVerifiedAttendancePolicy(date: Date) {
+  return attendanceDayKey(date) >= VERIFIED_ATTENDANCE_START_DAY;
+}
+
+/** No guessed duration when the timetable is missing or invalid. */
+export function scheduledAttendanceSeconds(startTime?: string, endTime?: string) {
+  const parse = (value?: string) => {
+    if (!value || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+    const [hours, minutes] = value.split(":").map(Number);
+    return hours * 60 + minutes;
+  };
+  const start = parse(startTime);
+  const end = parse(endTime);
+  if (start === null || end === null || start === end) return null;
+  return ((end - start + 1440) % 1440) * 60;
+}
+
+export function qualifiesForAttendancePoints(connected: number, scheduled: number | null) {
+  return scheduled !== null && scheduled > 0 && Number.isFinite(connected)
+    && connected >= scheduled * ATTENDANCE_MINIMUM_FRACTION;
+}
 
 ﻿/** Alternative Seerah / Life Skills slots fulfil one requirement per PKT day. */
 export function attendanceDayKey(value: Date) {
@@ -54,9 +79,13 @@ export function deduplicateAttendance<T extends Attendance>(records: T[]): Array
 }
 
 /** Count closed connection time once, excluding disconnect gaps and overlaps. */
-export function connectedMinutes(intervals: Array<{ joinedAt: Date; leftAt: Date | null }>) {
+export function connectedSeconds(intervals: Array<{ joinedAt: Date; leftAt: Date | null }>, bounds?: { start: Date; end?: Date | null }) {
   const ranges = intervals.filter((entry) => entry.leftAt && entry.leftAt > entry.joinedAt)
-    .map((entry) => [entry.joinedAt.getTime(), entry.leftAt!.getTime()] as const)
+    .map((entry) => [
+      Math.max(entry.joinedAt.getTime(), bounds?.start.getTime() ?? -Infinity),
+      Math.min(entry.leftAt!.getTime(), bounds?.end?.getTime() ?? Infinity),
+    ] as const)
+    .filter(([start, stop]) => stop > start)
     .sort((a, b) => a[0] - b[0]);
   let total = 0;
   let end = -Infinity;
@@ -64,5 +93,9 @@ export function connectedMinutes(intervals: Array<{ joinedAt: Date; leftAt: Date
     total += Math.max(0, stop - Math.max(start, end));
     end = Math.max(end, stop);
   }
-  return Math.round(total / 60_000);
+  return total / 1000;
+}
+
+export function connectedMinutes(intervals: Array<{ joinedAt: Date; leftAt: Date | null }>) {
+  return Math.round(connectedSeconds(intervals) / 60);
 }

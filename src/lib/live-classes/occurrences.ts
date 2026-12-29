@@ -24,6 +24,23 @@ export async function recordLiveClassSessionOccurrence(input: {
   const source = input.source ?? "platform";
 
   try {
+    if (source === "zoom-webhook") {
+      // Serialize retries for the same schedule before creating a new occurrence.
+      return await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM ClassSchedule WHERE id = ${input.scheduleId} FOR UPDATE`;
+        const existing = await tx.liveClassSessionOccurrence.findFirst({
+          where: { scheduleId: input.scheduleId, source, meetingId: input.meetingId ?? null,
+            startedAt: { gte: new Date(startedAt.getTime() - 120000), lte: new Date(startedAt.getTime() + 120000) } },
+          select: { id: true },
+        });
+        if (existing) return false;
+        await tx.liveClassSessionOccurrence.create({ data: {
+          scheduleId: input.scheduleId, teacherUserId: input.teacherUserId ?? "",
+          meetingId: input.meetingId ?? null, occurrenceDate, startedAt, source,
+        } });
+        return true;
+      });
+    }
     if (["teacher-start", "teacher-member-start"].includes(source) && input.teacherUserId) {
       const recentStart = await db.liveClassSessionOccurrence.findFirst({
         where: {

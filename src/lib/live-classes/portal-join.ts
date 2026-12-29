@@ -3,11 +3,12 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { db } from "@/lib/db";
 import { ensureStudentHouseMembership } from "@/lib/community/house-points";
-import { ATTENDANCE_POINTS, attendanceDayKey } from "@/lib/live-classes/attendance-policy";
+import { ATTENDANCE_POINTS, attendanceDayKey, usesVerifiedAttendancePolicy } from "@/lib/live-classes/attendance-policy";
 import { attendancePointState, lockAttendanceStudent } from "@/lib/live-classes/attendance-ledger";
 
 export async function recordPortalClassJoin(scheduleId: string, studentId: string, userId: string) {
-  const membership = await ensureStudentHouseMembership(studentId);
+  const verifiedPolicy = usesVerifiedAttendancePolicy(new Date());
+  const membership = verifiedPolicy ? null : await ensureStudentHouseMembership(studentId);
   return db.$transaction(async tx => {
     await lockAttendanceStudent(tx, studentId);
     const schedule = await tx.classSchedule.findUnique({ where: { id: scheduleId }, select: { id: true, title: true, endsOn: true, meetingUrl: true, programId: true, program: { select: { title: true } }, teacher: { select: { userId: true } } } });
@@ -18,6 +19,12 @@ export async function recordPortalClassJoin(scheduleId: string, studentId: strin
     const joinedSessionAt = occurrence && !occurrence.endedAt ? occurrence.startedAt : new Date();
     const enrollment = await tx.enrollment.findFirst({ where: { studentId, programId: schedule.programId, status: { in: ["ACTIVE", "CONFIRMED", "COMPLETED"] } }, select: { id: true } });
     if (!enrollment) throw new Error("Enrollment unavailable");
+    // A click is an intent, not proof of time spent inside Zoom.
+    if (verifiedPolicy || usesVerifiedAttendancePolicy(joinedSessionAt)) {
+      await tx.zoomJoinIntent.create({ data: { scheduleId, studentId, userId } });
+      return schedule.meetingUrl;
+    }
+    if (!membership) throw new Error("Historical attendance membership unavailable");
     const attendanceDay = attendanceDayKey(joinedSessionAt);
     const existing = await tx.attendanceRecord.findFirst({ where: { studentId, scheduleId, attendanceDay } });
     if (!existing || !["PRESENT", "LATE"].includes(existing.status)) {

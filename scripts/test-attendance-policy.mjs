@@ -1,6 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attendanceDayKey, deduplicateAttendance, connectedMinutes } from '../src/lib/live-classes/attendance-policy.ts';
+import { attendanceDayKey, deduplicateAttendance, connectedMinutes, connectedSeconds, qualifiesForAttendancePoints, scheduledAttendanceSeconds, usesVerifiedAttendancePolicy } from '../src/lib/live-classes/attendance-policy.ts';
 
 const row = (id, status, title = 'Mehran Urdu Seerah', date = '2026-09-19T09:00:00Z', studentId = 'learner') => ({
   id, studentId, scheduleId: id, lessonDate: new Date(date), status,
@@ -68,4 +68,16 @@ test('unmatched Zoom attendance needs confirmation rather than counting as absen
   assert.equal(deduplicateAttendance([old])[0].status, 'NEEDS_CONFIRMATION');
   assert.equal(deduplicateAttendance([current])[0].status, 'NEEDS_CONFIRMATION');
   assert.equal(deduplicateAttendance([{ ...old, source: 'parent-confirmed' }])[0].status, 'ABSENT');
+});
+
+test('50% attendance uses precise, not rounded, connected time and the scheduled lesson duration', () => {
+  assert.equal(scheduledAttendanceSeconds('09:00','10:00'), 3600);
+  assert.equal(scheduledAttendanceSeconds('23:30','00:30'), 3600);
+  assert.equal(scheduledAttendanceSeconds('bad','10:00'), null);
+  assert.equal(qualifiesForAttendancePoints(1799.9, 3600), false);
+  assert.equal(qualifiesForAttendancePoints(1800, 3600), true);
+  assert.equal(qualifiesForAttendancePoints(3600, null), false);
+  assert.equal(usesVerifiedAttendancePolicy(new Date('2027-01-04T18:59:59Z')), false);
+  assert.equal(usesVerifiedAttendancePolicy(new Date('2027-01-04T19:00:00Z')), true);
+  assert.equal(connectedSeconds([{ joinedAt: new Date('2027-01-05T08:50:00Z'), leftAt: new Date('2027-01-05T09:20:00Z') }], { start: new Date('2027-01-05T09:00:00Z') }), 1200);
 });
