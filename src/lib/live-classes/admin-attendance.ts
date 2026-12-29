@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { loadRecoveryGroups } from "@/lib/live-classes/parent-attendance";
-import { ATTENDANCE_POINTS, attendanceDayKey, deduplicateAttendance } from "@/lib/live-classes/attendance-policy";
+import { ATTENDANCE_POINTS, attendanceDayKey, deduplicateAttendance, usesVerifiedAttendancePolicy } from "@/lib/live-classes/attendance-policy";
 import { attendancePointState, lockAttendanceStudent, parentAttendancePointDelta } from "@/lib/live-classes/attendance-ledger";
 import { ensureStudentHouseMembership } from "@/lib/community/house-points";
 
@@ -82,6 +82,12 @@ export async function saveAdminAttendance(userId: string, raw: RecoveryInput) {
       if (verified && missed.has(group.key)) throw new Error(`Verified attendance cannot be marked absent: ${group.title}, ${group.day}.`);
       return { group, matched, verified, status: missed.has(group.key) ? "ABSENT" as const : "PRESENT" as const };
     });
+    if (plans.some(plan => usesVerifiedAttendancePolicy(plan.group.slots[0].date))) {
+      if (input.mode === "count") throw new Error("New-term attendance requires specific verified session dates; do not estimate missed counts.");
+      if (plans.some(plan => usesVerifiedAttendancePolicy(plan.group.slots[0].date) && !plan.verified && plan.status === "PRESENT") && !input.note?.trim()) {
+        throw new Error("Add the teacher-confirmed attendance-duration evidence for each unverified new-term class before awarding points.");
+      }
+    }
     const estimatePool = plans.filter(plan => !plan.verified && plan.group.slots.some(slot => (!input.teacherId || slot.teacherId === input.teacherId) && (!input.programId || slot.programId === input.programId)));
     if (estimatedMissed > estimatePool.length) throw new Error("Missed count exceeds the unverified classes for this learner/programme/teacher. Verified attendance is protected.");
     const credits: Prisma.HousePointLedgerCreateManyInput[] = [];
@@ -92,7 +98,8 @@ export async function saveAdminAttendance(userId: string, raw: RecoveryInput) {
       const { group, matched, status, verified } = plan;
       const slot = group.slots[0];
       const state = await attendancePointState(tx, input.studentId, slot.schedule, slot.date, snapshot);
-      const delta = parentAttendancePointDelta(status, state);
+      // Short or incomplete Zoom visits must not earn points merely from a bulk admin recovery.
+      const delta = usesVerifiedAttendancePolicy(slot.date) && verified ? 0 : parentAttendancePointDelta(status, state);
       pointsDelta += delta;
       if (delta) credits.push({ studentId: input.studentId, houseId: membership.houseId, points: delta, sourceType: delta > 0 ? "ATTENDANCE_PARENT_ADMIN" : "ATTENDANCE_PARENT_ADMIN_REVERSAL", sourceId: `${state.key}:${revisionId}`, reason: `Admin recorded parent attendance: ${group.title} (${group.day})` });
       // Preserve actual attendance evidence, but repair stale unconfirmed rows

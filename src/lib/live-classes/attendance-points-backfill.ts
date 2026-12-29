@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "crypto";
-import { ATTENDANCE_POINTS, attendanceDayKey, alternativeAttendanceSubject } from "@/lib/live-classes/attendance-policy";
+import { ATTENDANCE_POINTS, attendanceDayKey, alternativeAttendanceSubject, usesVerifiedAttendancePolicy } from "@/lib/live-classes/attendance-policy";
 import { attendancePointKey, type AttendancePointSchedule } from "@/lib/live-classes/attendance-ledger";
 
 type Row = { points: number; sourceType: string; sourceId: string | null; houseId: string };
@@ -35,6 +35,7 @@ export function planAttendancePointsUpgrade(input: { studentId: string; houseId:
     }
   }
   for (const record of records) {
+    if (usesVerifiedAttendancePolicy(record.lessonDate)) continue;
     const day = attendanceDayKey(record.lessonDate);
     const schedule = record.scheduleId ? byId.get(record.scheduleId) : null;
     let key: string;

@@ -2,7 +2,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { ensureStudentHouseMembership } from "@/lib/community/house-points";
-import { attendanceDayKey, deduplicateAttendance } from "@/lib/live-classes/attendance-policy";
+import { attendanceDayKey, deduplicateAttendance, usesVerifiedAttendancePolicy } from "@/lib/live-classes/attendance-policy";
 import { attendancePointKey, attendancePointState, lockAttendanceStudent, parentAttendancePointDelta, type AttendancePointSchedule } from "@/lib/live-classes/attendance-ledger";
 import { cleanLiveClassTitle, isLiveClassVisibleToStudents, isParentalLiveClass, createReadOnlyRosterResolver } from "@/lib/live-classes/service";
 
@@ -74,7 +74,7 @@ export async function getParentAttendanceRecovery(parentUserId: string, studentI
   const audit = await db.attendanceConfirmationAudit.findMany({ where: { studentId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 30 });
   const actors = await db.user.findMany({ where: { id: { in: [...new Set(audit.map((entry) => entry.parentUserId))] } }, select: { id: true, firstName: true, lastName: true } });
   return {
-    rows: groups.filter((group) => !group.locked && group.status === "NEEDS_CONFIRMATION").map(({ key, day, title, teacherNames, status, locked, slots }) => ({ key, day, title, teacherNames, status, locked, alternatives: slots.length })),
+    rows: groups.filter((group) => !group.locked && group.status === "NEEDS_CONFIRMATION" && !usesVerifiedAttendancePolicy(group.slots[0].date)).map(({ key, day, title, teacherNames, status, locked, slots }) => ({ key, day, title, teacherNames, status, locked, alternatives: slots.length })),
     audit: audit.map((entry) => ({ id: entry.id, title: groups.find((group) => group.key === entry.requirementKey)?.title ?? "Class attendance", confirmedBy: actors.filter((actor) => actor.id === entry.parentUserId).map((actor) => `${actor.firstName} ${actor.lastName ?? ""}`.trim())[0] ?? "Parent", day: entry.attendanceDay, status: entry.status, pointsDelta: entry.pointsDelta, createdAt: entry.createdAt.toISOString() })),
   };
 }
@@ -89,6 +89,7 @@ export async function confirmParentAttendance(parentUserId: string, studentId: s
     const group = groups.find((entry) => entry.key === change.key);
     if (!group) throw new AttendanceConfirmationError("A selected class is not eligible for confirmation. Refresh the page.");
     if (group.locked) throw new AttendanceConfirmationError("Verified attendance cannot be changed by a parent.");
+    if (usesVerifiedAttendancePolicy(group.slots[0].date)) throw new AttendanceConfirmationError("Please ask your teacher or administrator to verify attendance for the new term.");
     return { group, status: change.status };
   });
   const membership = await ensureStudentHouseMembership(studentId);

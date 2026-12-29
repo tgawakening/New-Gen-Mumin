@@ -93,8 +93,16 @@ function getZoomConfig() {
   };
 }
 
-async function getZoomAccessToken() {
-  const config = getZoomConfig();
+function attendanceZoomConfig() {
+  if (!env.success) throw new Error("Application environment is not configured.");
+  const { ZOOM_ATTENDANCE_ACCOUNT_ID: accountId, ZOOM_ATTENDANCE_CLIENT_ID: clientId, ZOOM_ATTENDANCE_CLIENT_SECRET: clientSecret } = env.data;
+  if (!accountId && !clientId && !clientSecret) return getZoomConfig();
+  if (!accountId || !clientId || !clientSecret) throw new Error("Attendance Zoom credentials are incomplete.");
+  return { accountId, clientId, clientSecret };
+}
+
+async function getZoomAccessToken(purpose: "default" | "attendance" | "attendance-check" = "default") {
+  const config = purpose === "attendance-check" || (purpose === "attendance" && env.success && env.data.ZOOM_ATTENDANCE_WEBHOOK_ACTIVE === "true") ? attendanceZoomConfig() : getZoomConfig();
   const credentials = Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64");
   const tokenUrl = new URL("https://zoom.us/oauth/token");
   tokenUrl.searchParams.set("grant_type", "account_credentials");
@@ -540,7 +548,7 @@ export async function diagnoseZoomRecordingAccess() {
 }
 
 export async function getZoomPastMeetingParticipants(meetingId: string) {
-  const accessToken = await getZoomAccessToken();
+  const accessToken = await getZoomAccessToken("attendance");
   const participants: Array<{ id?: string; user_id?: string; name?: string; user_email?: string; join_time?: string; leave_time?: string; duration?: number }> = [];
   let nextPageToken = "";
   do {
@@ -557,7 +565,7 @@ export async function getZoomPastMeetingParticipants(meetingId: string) {
 }
 
 export async function diagnoseZoomParticipantAccess(meetingId: string) {
-  const accessToken = await getZoomAccessToken();
+  const accessToken = await getZoomAccessToken("attendance-check");
   const url = new URL("https://api.zoom.us/v2/past_meetings/" + encodeURIComponent(meetingId) + "/participants");
   url.searchParams.set("page_size", "1");
 
