@@ -4,7 +4,10 @@ import { recordedRatio, supportedHomeworkPercentage, validPercentage, type Depar
 export const A4 = { width: 595.276, height: 841.89 };
 const M = 35, W = A4.width - M * 2, RIGHT = M + W, BOTTOM = 785;
 // Hard minimums for every live report, independent of the density variant.
-const SECTION_GAP = 28, SECTION_HEADING_BOTTOM = 23, SUBSECTION_GAP = 14;
+const SECTION_GAP = 28, SUBSECTION_GAP = 14;
+// The section eyebrow, display title and icon occupy separate vertical bands.
+// Keep one measured header height for both pagination and painting.
+const SECTION_KICKER_BASELINE = 17, SECTION_TITLE_BASELINE = 43, SECTION_HEADING_HEIGHT = 64;
 export const palette = {
   ink: "#223840", muted: "#62747a", teal: "#214b4b", white: "#ffffff",
   cream: "#fff9e8", offWhite: "#f7f7f2", paleTeal: "#eaf1ed", border: "#dce2dd",
@@ -143,7 +146,7 @@ class PageFlow {
     if (this.pendingSection) {
       const section=this.pendingSection;
       this.pendingSection=undefined;
-      const inlineHeaderHeight=SECTION_GAP+32+16;
+      const inlineHeaderHeight=SECTION_GAP+SECTION_HEADING_HEIGHT;
       if (this.y+inlineHeaderHeight+height>BOTTOM) {
         // A tall first block needs the compact page header rather than a
         // header-only page followed by an overflow.
@@ -199,21 +202,20 @@ class PageFlow {
       this.pendingSection=section;
       return;
     }
-    const required=Math.max(minSpace,SECTION_GAP+39+SECTION_HEADING_BOTTOM+100);
+    const required=Math.max(minSpace,SECTION_GAP+SECTION_HEADING_HEIGHT+100);
     if (BOTTOM-this.y<required) { this.start(section); return; }
     this.inlineSection(section);
   }
 
   private inlineSection(section: "community"|"roadmap") {
-    const titleSize=21, titleBaseline=this.adaptive?32:39;
-    const headingHeight=titleBaseline+(this.adaptive?16:SECTION_HEADING_BOTTOM);
+    const titleSize=21, titleBaseline=SECTION_TITLE_BASELINE;
     this.section=section;
     const p=new Paint(),h=headings[section];
     p.line(M,0,W);
-    p.text(h.kicker,M,17,8,"bold",palette.gold);
+    p.text(h.kicker,M,SECTION_KICKER_BASELINE,8,"bold",palette.gold);
     p.icon(section==="community"?"people":"route",M,titleBaseline-18,18,palette.teal);
     p.text(h.title,M+27,titleBaseline,titleSize,"display",palette.teal);
-    this.add(p.block(headingHeight),SECTION_GAP);
+    this.add(p.block(SECTION_HEADING_HEIGHT),SECTION_GAP);
     const page=this.pages.at(-1)!;
     if(!page.sectionStarts.includes(section))page.sectionStarts.push(section);
   }

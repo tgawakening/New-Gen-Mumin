@@ -103,6 +103,33 @@ test("main-report pagination balances long remarks and sparse community records"
   assert.ok(sparse.length<=2);
   assert.ok(sparse.every(page=>!page.sectionStarts.includes("community")&&body(page).some(c=>c.type==="text")));
 });
+test("inline major section headers reserve separate space for kicker, title and icon",()=>{
+  const metrics=load("src/lib/student-reports/font-metrics.ts");
+  const unicode=load("src/lib/student-reports/unicode-metrics.ts");
+  const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
+  const layout=load("src/lib/student-reports/layout.ts",{"./model":model,"./report-text":reportText});
+  const cases=[
+    {draft:{...baseDraft,community:{qabilaName:"Qabila Example",netPoints:24},roadmaps:[]},section:"community",kicker:"CHARACTER & COMMUNITY",title:"Growth beyond the classroom",icon:"people"},
+    {draft:{...baseDraft,community:undefined,roadmaps:[{department:"seerah",label:"Seerah & Tarbiyah",termOverview:"Class learning overview",nextTermOverview:"Next-term learning plan"}]},section:"roadmap",kicker:"DEPARTMENTAL ROADMAP",title:"Learning journey & next term",icon:"route"},
+  ];
+  for(const {draft,section,kicker,title,icon} of cases){
+    const pages=layout.layoutStudentReport(draft);
+    // Exercise the shared-page header rather than the separate page header.
+    const shared=pages.find(page=>page.sectionStarts.includes("academic")&&page.sectionStarts.includes(section));
+    assert.ok(shared,`Expected inline ${section} heading`);
+    const label=shared.commands.find(c=>c.type==="text"&&c.text===kicker);
+    const main=shared.commands.find(c=>c.type==="text"&&c.text===title);
+    const symbol=shared.commands.find(c=>c.type==="icon"&&c.name===icon&&c.y>label.y&&c.y<main.y);
+    assert.ok(label&&main&&symbol,`Missing ${section} heading elements`);
+    // Use the full title font size as a conservative ascent estimate. The
+    // kicker's baseline therefore has at least five points of clearance.
+    assert.ok(main.y-main.size-label.y>=5, `${section} title overlaps kicker`);
+    assert.ok(symbol.y-label.y>=7, `${section} icon overlaps kicker`);
+    assert.ok(Math.abs(symbol.y+symbol.height-main.y)<0.01, `${section} icon/title baseline mismatch`);
+    const following=shared.commands.find(c=>c.type==="rect"&&c.y>main.y);
+    if(following) assert.ok(following.y-main.y>=16, `${section} title overlaps first card`);
+  }
+});
 test("department banners distinguish reports, planners and levels without adding pages",async()=>{
   const source=await pdfLib.PDFDocument.create();
   source.addPage([595.28,841.89]).drawText("Original report page");
