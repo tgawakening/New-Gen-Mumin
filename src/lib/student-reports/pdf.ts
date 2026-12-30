@@ -1,6 +1,6 @@
 import "server-only";
 import { jsPDF } from "jspdf";
-import { A4, layoutStudentReport, type DrawCommand, type Font } from "./layout";
+import { A4, auditReportLayout, layoutStudentReport, type DrawCommand, type Font } from "./layout";
 import { regularFont, boldFont, displayFont, reportLogo } from "./pdf-assets";
 import { reportAvatars } from "./report-avatars";
 import { unicodeFont } from "./pdf-unicode";
@@ -84,6 +84,8 @@ function paint(pdf: jsPDF, command: DrawCommand) {
  * and download. One PDF, no raster screenshots, no browser font differences. */
 export function createStudentReportPdf(data: StudentReportData, autoPrint = false, appendedPageCount = 0) {
   const pages = layoutStudentReport(data, appendedPageCount);
+  const issues = auditReportLayout(pages);
+  if (issues.length) throw new Error("Report layout preflight failed: "+issues.map(issue=>"page "+issue.page+" "+issue.kind).join("; "));
   const pdf = new jsPDF({ orientation: "portrait", format: [A4.width, A4.height], unit: "pt", compress: true, putOnlyUsedFonts: true });
   for (const font of Object.values(fonts)) {
     pdf.addFileToVFS(font.file, font.data);
@@ -100,7 +102,7 @@ export function createStudentReportPdf(data: StudentReportData, autoPrint = fals
   });
   // Real PDF bookmarks for screen navigation. They do not change the printed
   // design or introduce empty sections for missing evidence.
-  const sectionLabels={academic:"Individual progress",community:"Community and personal growth",roadmap:"Learning roadmap and next term"};
+  const sectionLabels={academic:"Individual progress",community:"Community and personal growth",roadmap:"Community Building roadmap",feedback:"Teacher feedback and next steps"};
   const seen=new Set<string>();
   pages.forEach((page,i)=>page.sectionStarts.forEach(section=>{
     if(!seen.has(section)){

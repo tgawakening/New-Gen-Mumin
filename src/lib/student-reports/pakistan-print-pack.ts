@@ -172,7 +172,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     "PRINTING AND ASSEMBLY",
     "IMPORTANT: print the original PDF files directly in Adobe Acrobat Reader or a browser PDF viewer. Do not open, convert or resave them in Microsoft Word; Word reconstructs the layout and may move headings, icons or text.",
     "Use A4 paper and normal PDF printing (not booklet imposition or multiple pages per sheet). Use actual size / 100% for the individual report if the print preview shows no clipping; otherwise fit to printable area. Disable extra browser headers and footers.",
-    "01 Individual report: full colour on good-quality matte A4 paper (120-160 GSM recommended). Confirm the paper and whether the main report is single- or double-sided with the organiser.",
+    "01 Individual report card: full colour on matte A4 paper (120-160 GSM recommended), double-sided, flip on the long edge. The normal report is two pages on one sheet; print all continuation pages if a learner has longer feedback or additional recorded achievements.",
     "02 Combined departmental booklet: standard A4 paper (80-100 GSM recommended), double-sided to reduce paper usage. Keep one booklet per learner, in the PDF page order.",
     "The booklet preserves the source portrait and landscape layouts. Use A4 with auto orientation/centre and fit to printable area without cropping; verify duplex flip direction on the sample, especially where orientation changes.",
     "Use simple stapling or suitable binding for the booklet. Do not add cover sheets, blank pages or separate departmental bindings. Obtain approval for any grayscale printing.",
@@ -181,14 +181,15 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     "Private student information: share only with authorised printing and delivery staff.",
     "", "STUDENT FOLDERS AND EXACT PDF PAGE COUNTS",
   ];
-  let mainPages=0,departmentPages=0,minimumDepartmentSheets=0,bookletCount=0;
+  let mainPages=0,minimumMainSheets=0,departmentPages=0,minimumDepartmentSheets=0,bookletCount=0;
   for(const [index,item] of items.entries()){
     const folder=String(index+1).padStart(2,"0")+"_"+safePrintName(item.name);
     const individual=renderIndividualPrintFile(item);
     const individualPages=(await PDFDocument.load(individual)).getPageCount();
     add(folder+"/01_Individual_Report.pdf",individual);
     mainPages+=individualPages;
-    instructionLines.push("",folder,"  Individual report: "+individualPages+" pages");
+    minimumMainSheets+=Math.ceil(individualPages/2);
+    instructionLines.push("",folder,"  Individual report: "+individualPages+" pages ("+Math.ceil(individualPages/2)+" duplex A4 sheets)");
     if(item.files.length){
       // Identical enrolled class packs may be reused within this request, but
       // the ZIP still includes a separate copy inside each student's folder.
@@ -210,7 +211,7 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     }else instructionLines.push("  No departmental booklet in this pack.");
   }
   instructionLines.push("", "PRINT QUOTE TOTALS",
-    items.length+" individual report PDFs: "+mainPages+" printed sides.",
+    items.length+" individual report PDFs: "+mainPages+" printed sides, "+minimumMainSheets+" duplex matte A4 sheets.",
     bookletCount+" combined departmental booklets: "+departmentPages+" printed sides.",
     "Minimum standard-paper sheets for duplex booklets: "+minimumDepartmentSheets+". Actual sheet usage depends on printer duplex settings and orientation changes; check the sample. Main reports and dua are separate paper types."
   );
