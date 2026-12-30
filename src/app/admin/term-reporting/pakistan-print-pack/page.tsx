@@ -28,6 +28,7 @@ export default async function PakistanPrintPack({searchParams}:{searchParams:Pro
   return <main className="section-container space-y-5 py-6 text-[#22304a]">
     <Link href={back} className="text-sm underline">Back to student reports</Link>
     <div><h1 className="text-2xl font-bold">Pakistan Print Pack</h1><p className="mt-1 text-sm text-slate-600">{workspace.campaign.term.title} · Private administrator export</p></div>
+    <div className="rounded-xl border border-[#b7cfc5] bg-[#eaf1ed] p-4 text-sm text-[#214b4b]"><p className="font-semibold">Print original PDFs only</p><p className="mt-1">Open the downloaded PDFs in a PDF viewer, not Microsoft Word. Word conversion may move text, icons and headings. Use A4, check the print preview and approve one printed sample before printing the full set.</p></div>
     <section className={panel}>
       <h2 className="text-lg font-semibold">1. Select students</h2>
       <p className="text-sm text-slate-600">Choose the learners receiving hard copies. Only saved report settings and matching class documents are used. Up to {MAX_PRINT_LEARNERS} students per ZIP.</p>
@@ -86,3 +87,4 @@ export default async function PakistanPrintPack({searchParams}:{searchParams:Pro
     </section>}
   </main>;
 }
+

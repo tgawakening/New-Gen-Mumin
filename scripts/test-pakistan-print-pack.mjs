@@ -225,6 +225,10 @@ test("ZIP compiles each learner's matching departments in order without extra pa
   assert.ok(entries.includes("Dispatch/Gen-M_Pakistan_Dispatch_List.pdf"));
   assert.equal(createHash("sha256").update(await zip.file("Shared/"+metadata.DUA_GIFT_FILENAME).async("nodebuffer")).digest("hex"),metadata.DUA_GIFT_SHA256);
   const instructions=await zip.file("00_Print_Instructions.txt").async("string");
+  assert.match(instructions,/print the original PDF files directly/);
+  assert.match(instructions,/Do not open, convert or resave them in Microsoft Word/);
+  assert.match(instructions,/Use A4 paper/);
+  assert.match(instructions,/Print one complete sample pack/);
   assert.match(instructions,/print 3 copies/);
   assert.match(instructions,/3 combined departmental booklets: 17 printed sides/);
   assert.match(instructions,/Minimum standard-paper sheets for duplex booklets: 10/);
@@ -348,3 +352,4 @@ test("gallery preview is active-admin only, scoped to a student and exact revisi
   assert.match(gallery,/Whole report pack/);
   assert.match(gallery,/Departmental booklet/);
 });
+

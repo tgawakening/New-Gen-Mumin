@@ -170,6 +170,8 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
     items.length+" individual student packs.",
     "",
     "PRINTING AND ASSEMBLY",
+    "IMPORTANT: print the original PDF files directly in Adobe Acrobat Reader or a browser PDF viewer. Do not open, convert or resave them in Microsoft Word; Word reconstructs the layout and may move headings, icons or text.",
+    "Use A4 paper and normal PDF printing (not booklet imposition or multiple pages per sheet). Use actual size / 100% for the individual report if the print preview shows no clipping; otherwise fit to printable area. Disable extra browser headers and footers.",
     "01 Individual report: full colour on good-quality matte A4 paper (120-160 GSM recommended). Confirm the paper and whether the main report is single- or double-sided with the organiser.",
     "02 Combined departmental booklet: standard A4 paper (80-100 GSM recommended), double-sided to reduce paper usage. Keep one booklet per learner, in the PDF page order.",
     "The booklet preserves the source portrait and landscape layouts. Use A4 with auto orientation/centre and fit to printable area without cropping; verify duplex flip direction on the sample, especially where orientation changes.",
@@ -223,3 +225,4 @@ export async function createPakistanPrintZip(workspace: Workspace, items: Prepar
   zip.file("00_Print_Instructions.txt",instructionLines.join("\r\n")+"\r\n");
   return zip.generateAsync({type:"nodebuffer",compression:"STORE"});
 }
+

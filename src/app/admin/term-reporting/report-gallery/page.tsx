@@ -49,9 +49,10 @@ export default async function ReportGallery({searchParams}:{searchParams:Promise
         {item.blockers.length>0&&<div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900"><p className="font-semibold">Print blocked. Preview shows available material only.</p><ul className="mt-1 list-disc space-y-1 pl-5">{item.blockers.map(message=><li key={message}>{message}</li>)}</ul></div>}
         {item.exceptions.length>0&&<div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">Final administrator review required</p><ul className="mt-1 list-disc space-y-1 pl-5">{item.exceptions.map(message=><li key={message}>{message}</li>)}</ul></div>}
         <div className="overflow-hidden rounded-xl border bg-slate-100"><iframe key={pdfPath} title={student.name+" "+tabs.find(tab=>tab.key===view)?.label+" preview"} src={pdfPath+"#view=FitH&toolbar=1"} className="block h-[78vh] min-h-[500px] w-full border-0"/></div>
-        <p className="text-xs text-slate-600">The academic pages use the exact final print layout with a small private preview label. The whole-pack PDF is for screen review. Print the two separate academic PDFs and dua from the approved ZIP.</p>
+        <p className="text-xs text-slate-600">The academic pages use the exact final print layout with a small private preview label. The whole-pack PDF is for screen review. Print the two separate academic PDFs and dua from the approved ZIP. Open PDFs directly in a PDF viewer, not Microsoft Word, which may reflow the layout.</p>
         <div className="flex flex-wrap gap-2"><Link prefetch={false} href={reviewHref} className={linkStyle}>Review preparation and teacher feedback</Link><Link prefetch={false} href={printHref} className={linkStyle+" bg-[#214b4b] text-white"}>Review &amp; approve print ZIP</Link></div>
       </section>
     </div>
   </main>;
 }
+
