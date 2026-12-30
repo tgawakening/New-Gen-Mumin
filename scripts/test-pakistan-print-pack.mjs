@@ -354,3 +354,35 @@ test("gallery preview is active-admin only, scoped to a student and exact revisi
   assert.match(gallery,/Departmental booklet/);
 });
 
+
+test("layout preflight handles every programme combination, sparse records and dense feedback",()=>{
+  const metrics=load("src/lib/student-reports/font-metrics.ts");
+  const unicode=load("src/lib/student-reports/unicode-metrics.ts");
+  const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
+  const layout=load("src/lib/student-reports/layout.ts",{"./model":model,"./report-text":reportText});
+  const departments=["arabic","seerah","life-skills"];
+  const phrase="This learner demonstrates thoughtful participation and a developing understanding of classroom learning. Continue to practise and reflect. ";
+  const names=["Abubakar Sadique","Mehran Raziq","Javeria Khuram"];
+  let cases=0, totalPages=0;
+  for(let mask=1;mask<8;mask++)for(const length of [0,1,3,6,12,25,65])for(let variant=0;variant<4;variant++){
+    const enrolled=departments.filter((_,i)=>mask&(1<<i));
+    const draft={...baseDraft,draft:variant===1,student:{name:variant===2?"Fictional Muhammad Abdul Rahman Abdullah Al Hashimi Siddiqui":"Fictional Maryam Ahmad",avatar:variant%2?"boy":"girl",assignedArabicClass:"Abdul Badee • Beginner / Basic Arabic"},term:{label:"Term",header:"May – December 2026",reportingPeriod:"18 May 2026 to 20 Dec 2026"},enrolledDepartments:enrolled,
+      evaluations:variant===0?[]:enrolled.map((department,i)=>({department,departmentLabel:packs.printThemeLabels[department],teacherName:names[departments.indexOf(department)],character:"Consistently demonstrated",development:"Good progress",community:"Actively participates",homework:"Good quality and effort",...(i===0?{homeworkPercentage:90,homeworkBasis:"TEACHER_RUBRIC"}:{}),remarks:phrase.repeat(i===0?length:Math.max(1,Math.ceil(length/3)))})),
+      assessments:variant===0?[]:enrolled.map(department=>({department,label:packs.printThemeLabels[department],obtainedMarks:20,maximumMarks:25,evidence:variant===2?("Assessment and verified class exercise\n20 Dec 2026\n").repeat(Math.max(1,length)):"Verified quiz result"})),
+      homeworkSubmittedCount:variant===0?undefined:7,community:variant===0?{}:{qabilaName:"Qabila Banu Hashim",role:"Member",netPoints:1240,contributions:["Class joining credits","Quiz credits","Homework credits","Sunnah tracker","Fardh tracker","Community credits","Recognition credits"].map((label,i)=>({category:label,label,points:i*175})),badges:Array.from({length:variant===2?7:2},(_,i)=>({title:"Community & Character Development Achievement "+i,reason:variant===2?phrase.repeat(i%3):undefined})),weeklyRecognition:Array.from({length:variant===3?4:1},()=>({title:"Mumin of the Week",reason:variant===3?phrase.repeat(Math.min(15,length)):"Positive contribution"})),sunnah:{recordedDays:8,recordedPoints:210,submissionCredit:40,taskCredit:170},fardh:{recordedDays:10,recordedPoints:390,markedComplete:43,recordedOpportunities:50,prayers:["Fajr","Dhuhr","Asr","Maghrib","Isha"].map(prayer=>({prayer,markedComplete:8,recorded:10}))},participation:{classEvents:4,communityChatDays:2}},
+      plannerPeriod:"January–June",communityPlanner:[{month:"January–February",topic:"Qabila teamwork, responsibility and personal routines."},{month:"March–April",topic:"Cooperation, service and peer support."},{month:"May–June",topic:"Reflection, leadership and celebrating individual progress."}]};
+    if(variant===3)draft.evaluations.push(...draft.evaluations.slice(0,1));
+    const pages=layout.layoutStudentReport(draft);
+    assert.deepEqual(layout.auditReportLayout(pages),[],JSON.stringify({mask,length,variant}));
+    const text=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
+    assert.match(text,/Community Building roadmap/);
+    assert.equal(text.split("This learner").length-1,draft.evaluations.reduce((sum,e)=>sum+e.remarks.split("This learner").length-1,0)+(draft.community.badges??[]).reduce((sum,b)=>sum+(b.reason?.split("This learner").length??1)-1,0)+(draft.community.weeklyRecognition??[]).reduce((sum,a)=>sum+(a.reason?.split("This learner").length??1)-1,0));
+    cases++;totalPages+=pages.length;
+  }
+  assert.equal(cases,196);
+  assert.ok(totalPages>390);
+  // Fails closed on a real coordinate collision or out-of-bounds content.
+  const command={type:"text",text:"Overlapping content",x:35,y:200,size:10,font:"regular",color:"#000"};
+  assert.ok(layout.auditReportLayout([{section:"academic",sectionStarts:["academic"],commands:[command,{...command,y:201}]}]).some(issue=>issue.kind==="foreground overlap"));
+  assert.ok(layout.auditReportLayout([{section:"academic",sectionStarts:["academic"],commands:[{...command,x:590}]}]).some(issue=>issue.kind==="outside A4 page"));
+});
