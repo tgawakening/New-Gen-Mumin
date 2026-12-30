@@ -15,7 +15,7 @@ const batch=8;
 // Bound each request to eight learners and never return their assessment text.
 export default async function LayoutAudit({searchParams}:{searchParams:Promise<{campaign?:string;offset?:string}>}){
   const session=await getCurrentSession();
-  if(session?.user.role!=="ADMIN"||session.user.status!=="ACTIVE")return <AdminLoginModal returnTo={base+"/layout-audit"}/>;
+  if(session?.user.role!=="ADMIN"||session.user.status!=="ACTIVE")return <AdminLoginModal returnTo="/admin/term-reporting"/>;
   const params=await searchParams;
   const workspace=await loadReportWorkspace(params.campaign);
   if(!workspace)return <main className="section-container py-6"><Link href={base}>Back to reports</Link><p>No evaluation campaign is available.</p></main>;
