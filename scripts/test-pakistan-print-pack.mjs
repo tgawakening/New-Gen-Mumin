@@ -73,7 +73,7 @@ test("actual print layout retains student identification in final and excludes d
   assert.match(final,/PRIVATE STUDENT RECORD/);
   assert.match(final,/Fictional learner A/);
 });
-test("main-report pagination balances long remarks and sparse community records",()=>{
+test("two-sided report retains full remarks, omits duplicated roadmaps and permits continuation",()=>{
   const metrics=load("src/lib/student-reports/font-metrics.ts");
   const unicode=load("src/lib/student-reports/unicode-metrics.ts");
   const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
@@ -85,50 +85,47 @@ test("main-report pagination balances long remarks and sparse community records"
     roadmaps:departments.map(department=>({department,label:packs.printThemeLabels[department],termOverview:"This term included language, practical learning and the development of skills through weekly activities.",nextTermOverview:"The next term will extend learning through class activities, teamwork and guided application."})),includedPackLabels:["Learning report"],
     community:{qabilaName:"Qabila Example",netPoints:30},plannerPeriod:"January–June",communityPlanner:[{month:"January–February",topic:"Qabila teamwork, responsibility and personal routines."},{month:"March–April",topic:"Cooperation, service and peer support."},{month:"May–June",topic:"Reflection, leadership and celebrating individual progress."}],closingNote:"Keep seeking beneficial knowledge and putting your learning into practice."};
   const pages=layout.layoutStudentReport(draft);
-  const body=page=>page.commands.filter(c=>c.y>=135&&c.y<786);
-  const blank=page=>785-Math.max(149,...body(page).map(c=>c.height?c.y+c.height:c.y));
-  assert.equal(pages.length,3);
-  // Previously this fixture left 180 points unused on the intermediate page.
-  assert.ok(pages.every(page=>blank(page)<120),JSON.stringify(pages.map(blank)));
-  assert.deepEqual([...new Set(pages.flatMap(page=>page.sectionStarts))],["academic","community","roadmap"]);
+  assert.equal(pages.length,2);
+  assert.equal(pages[0].section,"academic");
+  assert.equal(pages[1].section,"feedback");
   const texts=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text));
   const expectedCount=draft.evaluations.reduce((total,e)=>total+e.remarks.split("The learner").length-1,0);
   assert.equal(texts.join(" ").split("The learner").length-1,expectedCount);
-  for(const page of pages){
-    assert.ok(body(page).some(c=>c.type==="text"));
-    assert.ok(body(page).every(c=>!c.height||c.y+c.height<=785.01));
+  assert.doesNotMatch(texts.join(" "),/The next term will extend learning|Community Building planner|DEPARTMENTAL ROADMAP/);
+  assert.match(texts.join(" "),/Qabila Example/);
+  assert.match(pages[1].commands.filter(c=>c.type==="text").map(c=>c.text).join(" "),/Teacher feedback & next steps/);
+  const sparse=layout.layoutStudentReport({...baseDraft,community:undefined});
+  assert.equal(sparse.length,2);
+  assert.ok(sparse.every(page=>!page.sectionStarts.includes("community")));
+  assert.match(sparse.flatMap(p=>p.commands).filter(c=>c.type==="text").map(c=>c.text).join(" "),/No verified community activity/);
+  const long=layout.layoutStudentReport({...draft,evaluations:[{...draft.evaluations[1],remarks:sentence.repeat(80)}]});
+  assert.ok(long.length>2);
+  const longText=long.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
+  assert.equal(longText.split("The learner").length-1,80);
+  for(const page of [...pages,...sparse,...long]){
+    for(const c of page.commands){
+      assert.ok(c.x>=0 && c.y>=0 && c.y<=layout.A4.height);
+      if(c.type==="text")assert.ok(c.x+layout.measureText(c.text,c.size,c.font)<=layout.A4.width+.5,JSON.stringify(c));
+      else if("height" in c)assert.ok(c.y+c.height<=layout.A4.height+.01&&c.x+c.width<=layout.A4.width+.01,JSON.stringify(c));
+    }
   }
-  // Sparse records have no intentionally empty community sheet or fake metrics.
-  const sparse=layout.layoutStudentReport({...baseDraft,community:undefined,communityPlanner:draft.communityPlanner,closingNote:draft.closingNote});
-  assert.ok(sparse.length<=2);
-  assert.ok(sparse.every(page=>!page.sectionStarts.includes("community")&&body(page).some(c=>c.type==="text")));
 });
-test("inline major section headers reserve separate space for kicker, title and icon",()=>{
+test("achievement cards preserve authorised programme scope and tracker evidence without grading faith",()=>{
   const metrics=load("src/lib/student-reports/font-metrics.ts");
   const unicode=load("src/lib/student-reports/unicode-metrics.ts");
   const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
   const layout=load("src/lib/student-reports/layout.ts",{"./model":model,"./report-text":reportText});
-  const cases=[
-    {draft:{...baseDraft,community:{qabilaName:"Qabila Example",netPoints:24},roadmaps:[]},section:"community",kicker:"CHARACTER & COMMUNITY",title:"Growth beyond the classroom",icon:"people"},
-    {draft:{...baseDraft,community:undefined,roadmaps:[{department:"seerah",label:"Seerah & Tarbiyah",termOverview:"Class learning overview",nextTermOverview:"Next-term learning plan"}]},section:"roadmap",kicker:"DEPARTMENTAL ROADMAP",title:"Learning journey & next term",icon:"route"},
-  ];
-  for(const {draft,section,kicker,title,icon} of cases){
-    const pages=layout.layoutStudentReport(draft);
-    // Exercise the shared-page header rather than the separate page header.
-    const shared=pages.find(page=>page.sectionStarts.includes("academic")&&page.sectionStarts.includes(section));
-    assert.ok(shared,`Expected inline ${section} heading`);
-    const label=shared.commands.find(c=>c.type==="text"&&c.text===kicker);
-    const main=shared.commands.find(c=>c.type==="text"&&c.text===title);
-    const symbol=shared.commands.find(c=>c.type==="icon"&&c.name===icon&&c.y>label.y&&c.y<main.y);
-    assert.ok(label&&main&&symbol,`Missing ${section} heading elements`);
-    // Use the full title font size as a conservative ascent estimate. The
-    // kicker's baseline therefore has at least five points of clearance.
-    assert.ok(main.y-main.size-label.y>=5, `${section} title overlaps kicker`);
-    assert.ok(symbol.y-label.y>=7, `${section} icon overlaps kicker`);
-    assert.ok(Math.abs(symbol.y+symbol.height-main.y)<0.01, `${section} icon/title baseline mismatch`);
-    const following=shared.commands.find(c=>c.type==="rect"&&c.y>main.y);
-    if(following) assert.ok(following.y-main.y>=16, `${section} title overlaps first card`);
-  }
+  const draft={...baseDraft,student:{name:"Example learner",avatar:"girl",assignedArabicClass:"Not in scope"},enrolledDepartments:["seerah","life-skills"],evaluations:[{department:"arabic",departmentLabel:"Arabic & Tajweed",remarks:"Unauthorized Arabic review"},{department:"seerah",departmentLabel:"Seerah & Tarbiyah",character:"Usually demonstrated",remarks:"Original teacher review"}],community:{qabilaName:"Example Qabila",netPoints:50,badges:[{title:"Teamwork",reason:"Supports classmates"}],weeklyRecognition:[{title:"Mumina of the Week",reason:"Positive contribution"}],sunnah:{recordedDays:2,recordedPoints:25,submissionCredit:10,taskCredit:15},fardh:{recordedDays:3,recordedPoints:25,markedComplete:12,recordedOpportunities:15,prayers:[{prayer:"Fajr",markedComplete:2,recorded:3}]}},closingNote:"Keep learning."};
+  const pages=layout.layoutStudentReport(draft);
+  const text=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
+  assert.equal(pages.length,2);
+  assert.doesNotMatch(text,/Unauthorized Arabic review|Not in scope|Arabic & Tajweed/);
+  for(const phrase of ["Seerah & Tarbiyah","Leadership & Life Skills","Original teacher review","Sunnah tracker","Fardh tracker","Fajr 2/3","12/15 prayers marked complete in logs","Rewards are not worship grades","Teamwork","Supports classmates","Mumina of the Week","Positive contribution"])assert.ok(text.includes(phrase),phrase);
+  assert.ok(pages[0].commands.some(c=>c.type==="avatar"&&c.kind==="girl"));
+  assert.equal(pages[0].commands.find(c=>c.type==="text"&&c.text==="Progress & achievements").y,111);
+  const subtitle=pages[0].commands.find(c=>c.type==="text"&&c.text==="SIX-MONTH STUDENT REPORT");
+  assert.ok(subtitle.y<111-23);
+  assert.doesNotMatch(text,/80%|worship score/);
 });
 test("department banners distinguish reports, planners and levels without adding pages",async()=>{
   const source=await pdfLib.PDFDocument.create();
