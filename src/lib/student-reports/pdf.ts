@@ -100,7 +100,7 @@ export function createStudentReportPdf(data: StudentReportData, autoPrint = fals
   });
   // Real PDF bookmarks for screen navigation. They do not change the printed
   // design or introduce empty sections for missing evidence.
-  const sectionLabels={academic:"Individual progress",community:"Community and personal growth",roadmap:"Learning roadmap and next term"};
+  const sectionLabels={academic:"Individual progress",community:"Community and personal growth",roadmap:"Learning roadmap and next term",feedback:"Teacher feedback and next steps"};
   const seen=new Set<string>();
   pages.forEach((page,i)=>page.sectionStarts.forEach(section=>{
     if(!seen.has(section)){
