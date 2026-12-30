@@ -86,7 +86,7 @@ export function createStudentReportPdf(data: StudentReportData, autoPrint = fals
   const pages = layoutStudentReport(data, appendedPageCount);
   const issues = auditReportLayout(pages);
   if (issues.length) throw new Error("Report layout preflight failed: "+issues.map(issue=>"page "+issue.page+" "+issue.kind).join("; "));
-  const pdf = new jsPDF({ orientation: "portrait", format: [A4.width, A4.height], unit: "pt", compress: true, putOnlyUsedFonts: true });
+  const pdf = new jsPDF({ orientation: "portrait", format: [A4.width, pages[0].height??A4.height], unit: "pt", compress: true, putOnlyUsedFonts: true });
   for (const font of Object.values(fonts)) {
     pdf.addFileToVFS(font.file, font.data);
     pdf.addFont(font.file, font.family, font.style);
@@ -97,7 +97,7 @@ export function createStudentReportPdf(data: StudentReportData, autoPrint = fals
     subject: data.mode === "demonstration" ? "Fictional design demonstration only" : "Private student record",
   });
   pages.forEach((page, i) => {
-    if (i > 0) pdf.addPage([A4.width, A4.height], "portrait");
+    if (i > 0) pdf.addPage([A4.width, page.height??A4.height], "portrait");
     page.commands.forEach(command => paint(pdf, command));
   });
   // Real PDF bookmarks for screen navigation. They do not change the printed
