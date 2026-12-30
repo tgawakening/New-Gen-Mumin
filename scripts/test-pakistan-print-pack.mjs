@@ -73,7 +73,7 @@ test("actual print layout retains student identification in final and excludes d
   assert.match(final,/PRIVATE STUDENT RECORD/);
   assert.match(final,/Fictional learner A/);
 });
-test("two-sided report retains full remarks, omits duplicated roadmaps and permits continuation",()=>{
+test("two-sided report retains full remarks, omits duplicated roadmaps and grows matching page height",()=>{
   const metrics=load("src/lib/student-reports/font-metrics.ts");
   const unicode=load("src/lib/student-reports/unicode-metrics.ts");
   const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
@@ -100,14 +100,17 @@ test("two-sided report retains full remarks, omits duplicated roadmaps and permi
   assert.ok(sparse.every(page=>!page.sectionStarts.includes("community")));
   assert.match(sparse.flatMap(p=>p.commands).filter(c=>c.type==="text").map(c=>c.text).join(" "),/No verified community activity/);
   const long=layout.layoutStudentReport({...draft,evaluations:[{...draft.evaluations[1],remarks:sentence.repeat(80)}]});
-  assert.ok(long.length>2);
+  assert.equal(long.length,2);
+  assert.ok(long[0].height>layout.A4.height);
+  assert.equal(long[0].height,long[1].height);
+  assert.deepEqual(layout.auditReportLayout(long),[]);
   const longText=long.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
   assert.equal(longText.split("The learner").length-1,80);
   for(const page of [...pages,...sparse,...long]){
     for(const c of page.commands){
-      assert.ok(c.x>=0 && c.y>=0 && c.y<=layout.A4.height);
+      assert.ok(c.x>=0 && c.y>=0 && c.y<=(page.height??layout.A4.height));
       if(c.type==="text")assert.ok(c.x+layout.measureText(c.text,c.size,c.font)<=layout.A4.width+.5,JSON.stringify(c));
-      else if("height" in c)assert.ok(c.y+c.height<=layout.A4.height+.01&&c.x+c.width<=layout.A4.width+.01,JSON.stringify(c));
+      else if("height" in c)assert.ok(c.y+c.height<=(page.height??layout.A4.height)+.01&&c.x+c.width<=layout.A4.width+.01,JSON.stringify(c));
     }
   }
 });
@@ -170,7 +173,7 @@ test("ZIP compiles each learner's matching departments in order without extra pa
     sources.set(key,{sha256,contents:bytes});
     docs.push({packKey:key,fileName:key+".pdf",sha256,pageCount:landscapePages.length});
   }
-  const main=await pdfLib.PDFDocument.create();main.addPage([595.28,841.89]).drawText("Individual report");
+  const main=await pdfLib.PDFDocument.create();main.addPage([595.28,900]).drawText("Individual report");main.addPage([595.28,900]).drawText("Individual report reverse");
   const source=await main.save();
   let documentReads=0;
   const db={termReportDocument:{findUnique:async({where})=>{documentReads++;return sources.get(where.campaignId_packKey.packKey);}}};
@@ -236,20 +239,22 @@ test("ZIP compiles each learner's matching departments in order without extra pa
   assert.match(instructions,/Booklet page 3-4: Seerah & Tarbiyah \/ Learning report/);
   assert.equal(documentReads,5); // common sources and identical booklets reused
   const whole=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[0],"full"));
-  assert.equal(whole.getPageCount(),10); // 1 individual + 7 departmental + 2 original dua pages
-  assert.deepEqual(landscape(whole).slice(0,8),[false,false,false,false,false,true,false,true]);
+  assert.equal(whole.getPageCount(),11); // 2 individual + 7 departmental + 2 original dua pages
+  assert.deepEqual(landscape(whole).slice(0,9),[false,false,false,false,false,false,true,false,true]);
   // Preview keeps the same academic page content and adds its private label.
   const academic=await pdfLib.PDFDocument.create();
-  for(const page of await academic.copyPages(whole,[0,1,2,3,4,5,6,7]))academic.addPage(page);
+  for(const page of await academic.copyPages(whole,[0,1,2,3,4,5,6,7,8]))academic.addPage(page);
   const previewText=headers(academic);
   assert.match(previewText[0],/Individual report/);
   for(const page of previewText)assert.match(page,/PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION/);
-  assert.ok(previewText[1].includes("Arabic & Tajweed")&&previewText[1].includes("LEARNING REPORT"));
+  assert.ok(previewText[2].includes("Arabic & Tajweed")&&previewText[2].includes("LEARNING REPORT"));
   const previewBooklet=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[1],"booklet"));
   assert.equal(previewBooklet.getPageCount(),3);
   assert.ok(headers(previewBooklet).every(page=>page.includes("PRIVATE ADMIN PREVIEW - NOT FOR DISTRIBUTION")&&page.includes("Seerah & Tarbiyah")&&!page.includes("Arabic & Tajweed")));
   const previewIndividual=await pdfLib.PDFDocument.load(await service.createReportGalleryPreview(workspace,items[0],"individual"));
-  assert.equal(previewIndividual.getPageCount(),1);
+  assert.equal(previewIndividual.getPageCount(),2);
+  assert.ok(previewIndividual.getPages().every(page=>page.getHeight()===900));
+  assert.match(instructions,/210 × 318 mm/);
   assert.match(headers(previewIndividual)[0],/PRIVATE ADMIN PREVIEW/);
   assert.equal(createHash("sha256").update(await service.createReportGalleryPreview(workspace,items[0],"dua")).digest("hex"),metadata.DUA_GIFT_SHA256);
 
@@ -374,15 +379,17 @@ test("layout preflight handles every programme combination, sparse records and d
     if(variant===3)draft.evaluations.push(...draft.evaluations.slice(0,1));
     const pages=layout.layoutStudentReport(draft);
     assert.deepEqual(layout.auditReportLayout(pages),[],JSON.stringify({mask,length,variant}));
+    assert.equal(pages.length,2);
+    assert.equal(pages[0].height,pages[1].height);
     const text=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
     assert.match(text,/Community Building roadmap/);
     assert.equal(text.split("This learner").length-1,draft.evaluations.reduce((sum,e)=>sum+e.remarks.split("This learner").length-1,0)+(draft.community.badges??[]).reduce((sum,b)=>sum+(b.reason?.split("This learner").length??1)-1,0)+(draft.community.weeklyRecognition??[]).reduce((sum,a)=>sum+(a.reason?.split("This learner").length??1)-1,0));
     cases++;totalPages+=pages.length;
   }
   assert.equal(cases,196);
-  assert.ok(totalPages>390);
+  assert.equal(totalPages,392);
   // Fails closed on a real coordinate collision or out-of-bounds content.
   const command={type:"text",text:"Overlapping content",x:35,y:200,size:10,font:"regular",color:"#000"};
   assert.ok(layout.auditReportLayout([{section:"academic",sectionStarts:["academic"],commands:[command,{...command,y:201}]}]).some(issue=>issue.kind==="foreground overlap"));
-  assert.ok(layout.auditReportLayout([{section:"academic",sectionStarts:["academic"],commands:[{...command,x:590}]}]).some(issue=>issue.kind==="outside A4 page"));
+  assert.ok(layout.auditReportLayout([{section:"academic",sectionStarts:["academic"],commands:[{...command,x:590}]}]).some(issue=>issue.kind==="outside report page"));
 });

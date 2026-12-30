@@ -24,7 +24,7 @@ export type DrawCommand =
   | { type: "logo"; x: number; y: number; width: number; height: number }
   | { type: "icon"; name: ReportIcon; x: number; y: number; width: number; height: number; color: string };
 export type ReportSection = "academic" | "community" | "roadmap" | "feedback";
-export type ReportPage = { section: ReportSection; sectionStarts: ReportSection[]; commands: DrawCommand[] };
+export type ReportPage = { section: ReportSection; sectionStarts: ReportSection[]; commands: DrawCommand[]; height?: number };
 type Block = { height: number; commands: DrawCommand[] };
 
 const fmt = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
@@ -100,7 +100,8 @@ class PageFlow {
   section: ReportPage["section"] = "academic";
   readonly data: StudentReportData;
   private pendingSection?: "community" | "roadmap";
-  constructor(data: StudentReportData, public comfortable = false, public adaptive = false, public compactRemarks = false, public freshRoadmap = false, public achievementCard = false) { this.data = data; }
+  constructor(data: StudentReportData, public comfortable = false, public adaptive = false, public compactRemarks = false, public freshRoadmap = false, public achievementCard = false, public pageHeight = A4.height) { this.data = data; }
+  get bottom() { return BOTTOM + this.pageHeight - A4.height; }
 
   start(section: ReportPage["section"], continued = false, shortHeader = false) {
     this.section = section;
@@ -130,7 +131,7 @@ class PageFlow {
     p.text(h.title, M, compact ? 115 : 124, continued ? 21 : 25, "display");
     if ((continued || shortHeader) && this.data.mode==="student") {
       this.y=135;
-      this.pages.push({section,sectionStarts:[section],commands:p.commands});
+      this.pages.push({section,sectionStarts:[section],commands:p.commands,height:this.pageHeight});
       return;
     }
     const subtitle = h.subtitle + (section === "academic" && this.data.mode === "demonstration" ? " | Illustrative data only" : "");
@@ -142,7 +143,7 @@ class PageFlow {
 
   private startCard(section: ReportSection, continued: boolean) {
     const p = new Paint(), feedback = section === "feedback";
-    p.rect(19,19,A4.width-38,A4.height-38,palette.white,"#c7b47b",4);
+    p.rect(19,19,A4.width-38,this.pageHeight-38,palette.white,"#c7b47b",4);
     p.rect(19,19,A4.width-38,4,palette.teal);
     p.logo();
     p.text("GEN-MU’MIN",123,39,13,"bold",palette.teal);
@@ -161,11 +162,11 @@ class PageFlow {
       p.lines(name,M,127,10,"bold",palette.ink,12);
       this.y=134+name.length*12;
     }
-    this.pages.push({section,sectionStarts:[section],commands:p.commands});
+    this.pages.push({section,sectionStarts:[section],commands:p.commands,height:this.pageHeight});
   }
 
   ensure(height: number) {
-    if (height > BOTTOM - (this.achievementCard ? 123 : 160)) throw new Error("Report block is too large; split it before layout.");
+    if (height > this.bottom - (this.achievementCard ? 123 : 160)) throw new Error("Report block is too large; split it before layout.");
     // Wait for the first real content block before deciding whether a major
     // section fits. A fixed estimate can leave a third of a page empty, or
     // strand a section heading on the preceding sheet.
@@ -173,15 +174,15 @@ class PageFlow {
       const section=this.pendingSection;
       this.pendingSection=undefined;
       const inlineHeaderHeight=SECTION_GAP+SECTION_HEADING_HEIGHT;
-      if (this.y+inlineHeaderHeight+height>BOTTOM) {
+      if (this.y+inlineHeaderHeight+height>this.bottom) {
         // A tall first block needs the compact page header rather than a
         // header-only page followed by an overflow.
-        this.start(section,false,height>BOTTOM-180);
+        this.start(section,false,height>this.bottom-180);
         return true;
       }
       this.inlineSection(section);
     }
-    if (this.y + height <= BOTTOM) return false;
+    if (this.y + height <= this.bottom) return false;
     this.start(this.section, true);
     return true;
   }
@@ -189,7 +190,7 @@ class PageFlow {
   add(block: Block, gap = 0) {
     const moved = this.ensure(block.height + gap);
     if (!moved) this.y += gap;
-    if (this.y + block.height > BOTTOM + .01) throw new Error("Report content exceeds the printable area.");
+    if (this.y + block.height > this.bottom + .01) throw new Error("Report content exceeds the printable area.");
     const y = this.y;
     this.pages.at(-1)!.commands.push(...block.commands.map(command => ({ ...command, y: command.y + y })));
     this.y += block.height;
@@ -230,7 +231,7 @@ class PageFlow {
       return;
     }
     const required=Math.max(minSpace,SECTION_GAP+SECTION_HEADING_HEIGHT+100);
-    if (BOTTOM-this.y<required) { this.start(section); return; }
+    if (this.bottom-this.y<required) { this.start(section); return; }
     this.inlineSection(section);
   }
 
@@ -251,9 +252,10 @@ class PageFlow {
     const count = this.pages.length + appendedPageCount;
     this.pages.forEach((page, index) => {
       const p = new Paint();
-      p.line(M, 799, W);
-      p.text(this.data.mode === "demonstration" ? "PRIVATE STUDENT RECORD  •  DESIGN DEMONSTRATION" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), M, 814, 7, "regular", palette.muted);
-      p.text(`${index + 1} / ${count}`, RIGHT, 815, 8, "bold", palette.ink, "right");
+      const shift=this.pageHeight-A4.height;
+      p.line(M, 799+shift, W);
+      p.text(this.data.mode === "demonstration" ? "PRIVATE STUDENT RECORD  •  DESIGN DEMONSTRATION" : (this.data.draft ? "ADMIN DRAFT • NOT FOR DISTRIBUTION" : "PRIVATE STUDENT RECORD"), M, 814+shift, 7, "regular", palette.muted);
+      p.text(`${index + 1} / ${count}`, RIGHT, 815+shift, 8, "bold", palette.ink, "right");
       page.commands.push(...p.commands);
     });
     return this.pages;
@@ -589,7 +591,7 @@ function liveEvaluationMatrix(flow:PageFlow,entries:TeacherEvaluation[],rows:Eva
   flow.add(legend);
   flow.add(header,4);
   for(const row of rowBlocks){
-    if(flow.y+row.height>BOTTOM){
+    if(flow.y+row.height>flow.bottom){
       flow.start("academic",true);
       flow.heading("Teacher evaluations (continued)","Colours show observations, not grades",0);
       flow.add(legend);flow.add(header,4);
@@ -1465,27 +1467,27 @@ function achievementFeedback(flow:PageFlow, evaluations:TeacherEvaluation[],rese
   // Prefer a single readable back page. Never shorten the original review.
   const variants=[{size:10.5,leading:14},{size:10,leading:13.3},{size:9.3,leading:12.4}];
   const plans=variants.map(v=>({...v,items:remarks.map(e=>({e,lines:wrapText(e.remarks!,W-26,v.size)}))}));
-  const plan=plans.find(v=>v.items.reduce((sum,{e,lines})=>sum+achievementRemark(e,lines,v.size,v.leading).height+8,0)<=BOTTOM-flow.y-reserve)??plans.at(-1)!;
+  const plan=plans.find(v=>v.items.reduce((sum,{e,lines})=>sum+achievementRemark(e,lines,v.size,v.leading).height+8,0)<=flow.bottom-flow.y-reserve)??plans.at(-1)!;
   const freshY=134+wrapText(flow.data.student.name,W,10,"bold").length*12;
   for(const {e,lines} of plan.items){
     let off=0;
     while(off<lines.length){
       const whole=achievementRemark(e,lines.slice(off),plan.size,plan.leading,off>0);
-      if(whole.height+8<=BOTTOM-flow.y){flow.add(whole,8);break;}
+      if(whole.height+8<=flow.bottom-flow.y){flow.add(whole,8);break;}
       // If the remaining complete card fits on a new sheet, move it intact.
-      if(whole.height+8<=BOTTOM-freshY&&flow.y>freshY+.01){flow.start("feedback",true);continue;}
-      let n=Math.min(lines.length-off,Math.max(1,Math.floor((BOTTOM-flow.y-35)/plan.leading)));
-      while(n>1&&achievementRemark(e,lines.slice(off,off+n),plan.size,plan.leading,off>0).height+8>BOTTOM-flow.y)n--;
+      if(whole.height+8<=flow.bottom-freshY&&flow.y>freshY+.01){flow.start("feedback",true);continue;}
+      let n=Math.min(lines.length-off,Math.max(1,Math.floor((flow.bottom-flow.y-35)/plan.leading)));
+      while(n>1&&achievementRemark(e,lines.slice(off,off+n),plan.size,plan.leading,off>0).height+8>flow.bottom-flow.y)n--;
       const block=achievementRemark(e,lines.slice(off,off+n),plan.size,plan.leading,off>0);
-      if(block.height+8>BOTTOM-flow.y){flow.start("feedback",true);continue;}
+      if(block.height+8>flow.bottom-flow.y){flow.start("feedback",true);continue;}
       flow.add(block,8);off+=n;
       if(off<lines.length)flow.start("feedback",true);
     }
   }
 }
 
-export function layoutStudentReport(data:StudentReportData, appendedPageCount=0):ReportPage[]{
-  const flow=new PageFlow(data,false,false,false,false,true);
+function layoutAtHeight(data:StudentReportData, appendedPageCount:number, pageHeight:number):ReportPage[]{
+  const flow=new PageFlow(data,false,false,false,false,true,pageHeight);
   const inScope=(department:string)=>!data.enrolledDepartments||data.enrolledDepartments.includes(department);
   const evaluations=data.evaluations.filter(e=>inScope(e.department));
   const assessments=data.assessments.filter(item=>inScope(item.department)&&(!!recordedRatio(item.obtainedMarks,item.maximumMarks)?.denominator||validPercentage(item.percentage)||!!item.qualitativeResult));
@@ -1515,7 +1517,7 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   // page space before sending the lengthier evidence and recognition to page 2.
   const tryFrontRoadmap=()=>{
     const heading=compactHeading(roadmapTitle,"route");
-    if(!roadmap.length||roadmapOnFront||flow.y+roadmapRequired>BOTTOM)return;
+    if(!roadmap.length||roadmapOnFront||flow.y+roadmapRequired>flow.bottom)return;
     flow.add(heading,7);
     flow.pages.at(-1)!.sectionStarts.push("roadmap");
     for(const block of roadmap)flow.add(block,4);
@@ -1523,15 +1525,15 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   };
   if(community.length){
     const heading=compactHeading("Character & community achievements","people");
-    if(flow.y+heading.height+community[0].height+18<=BOTTOM){
+    if(flow.y+heading.height+community[0].height+18<=flow.bottom){
       flow.add(heading,13);
       flow.pages.at(-1)!.sectionStarts.push("community");
       flow.add(community[0],5);
       // Reserve the future plan as a final row where possible; fill spare
       // space first with community evidence in its original order.
-      const reserveRoadmap=flow.y+roadmapRequired<=BOTTOM?roadmapRequired:0;
+      const reserveRoadmap=flow.y+roadmapRequired<=flow.bottom?roadmapRequired:0;
       for(const block of community.slice(1)){
-        if(deferred.length||flow.y+block.height+5+reserveRoadmap>BOTTOM)deferred.push(block);
+        if(deferred.length||flow.y+block.height+5+reserveRoadmap>flow.bottom)deferred.push(block);
         else flow.add(block,5);
       }
       tryFrontRoadmap();
@@ -1539,13 +1541,29 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   }
   if(!community.length&&!recognition.length)paragraph(flow,"No verified community activity or recognition recorded for this term.",8.8,palette.muted,8);
   if(!roadmapOnFront)tryFrontRoadmap();
-  // Plan the reverse before selecting a comfortable review typography. Extra
-  // long records continue naturally; never change the physical A4 sheet size.
+  // Move complete recognition rows into otherwise unused front-side space.
+  // A heading is emitted only when at least one entire row fits.
+  let recognitionOnFront=0;
+  if(recognition.length){
+    const heading=compactHeading("Recognition & participation","award");
+    const first=recognition[0];
+    if(flow.y+heading.height+first.height+15<=flow.bottom){
+      flow.add(heading,10);
+      if(!flow.pages.at(-1)!.sectionStarts.includes("community"))flow.pages.at(-1)!.sectionStarts.push("community");
+      for(const block of recognition){
+        if(flow.y+block.height+5>flow.bottom)break;
+        flow.add(block,5);recognitionOnFront++;
+      }
+    }
+  }
+  const remainingRecognition=recognition.slice(recognitionOnFront);
+  // Plan the reverse before selecting a comfortable review typography.
+  // A taller sheet is selected only when the complete content cannot fit.
   const remainingRoadmap=roadmapOnFront?[]:roadmap;
   const closing=data.closingNote??"Keep seeking beneficial knowledge and putting your learning into practice.";
   const lines=wrapText(closing,W,9.2),closingHeight=lines.length*12+5;
   const sectionHeight=(blocks:Block[])=>blocks.length?34+blocks.reduce((sum,b)=>sum+b.height+5,0):0;
-  const reserve=sectionHeight(deferred)+sectionHeight(recognition)+sectionHeight(remainingRoadmap)+closingHeight+8;
+  const reserve=sectionHeight(deferred)+sectionHeight(remainingRecognition)+sectionHeight(remainingRoadmap)+closingHeight+8;
   flow.start("feedback");
   achievementFeedback(flow,evaluations,reserve);
   const addSection=(title:string,icon:ReportIcon,blocks:Block[],section?:"community"|"roadmap")=>{
@@ -1557,10 +1575,47 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
     for(const block of blocks)flow.add(block,5);
   };
   addSection("Everyday habits & community progress","people",deferred,"community");
-  addSection("Recognition & participation","award",recognition,"community");
+  addSection(recognitionOnFront?"Recognition & participation (continued)":"Recognition & participation","award",remainingRecognition,"community");
   addSection(roadmapTitle,"route",remainingRoadmap,"roadmap");
   paragraph(flow,closing,9.2,palette.teal,10,"bold");
   return flow.finish(appendedPageCount);
+}
+
+
+/** The main report is always exactly two matching portrait sides. Prefer A4,
+ * then increase the page height only as much as measured content requires.
+ * Keep the same width, font floors and original text. The PDF format supports
+ * up to 14,400 points; stop safely for pathological inputs instead of clipping. */
+export function layoutStudentReport(data:StudentReportData, appendedPageCount=0):ReportPage[]{
+  const step=6, maxHeight=14000;
+  const attempt=(height:number):ReportPage[]|undefined=>{
+    try{
+      const result=layoutAtHeight(data,appendedPageCount,height);
+      return result.length===2?result:undefined;
+    }catch(error){
+      if(error instanceof Error&&/Report block is too large|Report content exceeds the printable area/.test(error.message))return undefined;
+      throw error;
+    }
+  };
+  const normal=attempt(A4.height);
+  if(normal)return normal;
+  let low=0, high=16, best:ReportPage[]|undefined;
+  // Search exponentially to find a safe bound, then refine in 6pt steps.
+  const maxSteps=Math.floor((maxHeight-A4.height)/step);
+  while(high<=maxSteps){
+    best=attempt(A4.height+high*step);
+    if(best)break;
+    low=high;
+    if(high===maxSteps)break;
+    high=Math.min(maxSteps,high*2);
+  }
+  if(!best)throw new Error("Report content exceeds the two-sided PDF size limit.");
+  while(high-low>1){
+    const middle=Math.floor((low+high)/2);
+    const candidate=attempt(A4.height+middle*step);
+    if(candidate){best=candidate;high=middle;}else low=middle;
+  }
+  return best;
 }
 
 /** Deterministic preflight of the same coordinates used by the PDF renderer.
@@ -1572,15 +1627,15 @@ export function auditReportLayout(pages:ReportPage[]){
   const issues:{page:number;kind:string}[]=[];
   const issue=(page:number,kind:string)=>{if(!issues.some(v=>v.page===page&&v.kind===kind))issues.push({page,kind});};
   for(const [index,page] of pages.entries()){
-    const n=index+1,foreground:Bounds[]=[];
+    const n=index+1,foreground:Bounds[]=[],height=page.height??A4.height,shift=height-A4.height;
     for(const c of page.commands){
       const box:Bounds=c.type==="text"
         ?{x:c.x,y:c.y-c.size*.76,right:c.x+measureText(c.text,c.size,c.font),bottom:c.y+c.size*.22,type:c.type}
         :{x:c.x,y:c.y,right:c.x+c.width,bottom:c.y+("height" in c?c.height:0),type:c.type};
-      if(![box.x,box.y,box.right,box.bottom].every(Number.isFinite)||box.right<box.x||box.bottom<box.y||box.x<-.01||box.y<-.01||box.right>A4.width+.01||box.bottom>A4.height+.01){
-        issue(n,"outside A4 page");continue;
+      if(![box.x,box.y,box.right,box.bottom].every(Number.isFinite)||box.right<box.x||box.bottom<box.y||box.x<-.01||box.y<-.01||box.right>A4.width+.01||box.bottom>height+.01){
+        issue(n,"outside report page");continue;
       }
-      if(c.type==="text"&&(box.x<18||box.right>A4.width-18||box.y<18||box.bottom>824||(c.y>790&&c.y<799)))issue(n,"outside printable text area");
+      if(c.type==="text"&&(box.x<18||box.right>A4.width-18||box.y<18||box.bottom>824+shift||(c.y>790+shift&&c.y<799+shift)))issue(n,"outside printable text area");
       if(c.type==="text"||c.type==="icon"||c.type==="avatar"||c.type==="logo")foreground.push(box);
     }
     for(let i=0;i<foreground.length;i++)for(let j=i+1;j<foreground.length;j++){
