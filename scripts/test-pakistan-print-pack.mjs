@@ -91,7 +91,8 @@ test("two-sided report retains full remarks, omits duplicated roadmaps and permi
   const texts=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text));
   const expectedCount=draft.evaluations.reduce((total,e)=>total+e.remarks.split("The learner").length-1,0);
   assert.equal(texts.join(" ").split("The learner").length-1,expectedCount);
-  assert.doesNotMatch(texts.join(" "),/The next term will extend learning|Community Building planner|DEPARTMENTAL ROADMAP/);
+  assert.doesNotMatch(texts.join(" "),/The next term will extend learning|DEPARTMENTAL ROADMAP/);
+  for(const phrase of ["Community Building roadmap","Qabila teamwork, responsibility and personal routines.","Cooperation, service and peer support.","Reflection, leadership and celebrating individual progress."])assert.ok(texts.join(" ").includes(phrase),phrase);
   assert.match(texts.join(" "),/Qabila Example/);
   assert.match(pages[1].commands.filter(c=>c.type==="text").map(c=>c.text).join(" "),/Teacher feedback & next steps/);
   const sparse=layout.layoutStudentReport({...baseDraft,community:undefined});
@@ -115,17 +116,20 @@ test("achievement cards preserve authorised programme scope and tracker evidence
   const unicode=load("src/lib/student-reports/unicode-metrics.ts");
   const reportText=load("src/lib/student-reports/report-text.ts",{"./font-metrics":metrics,"./unicode-metrics":unicode});
   const layout=load("src/lib/student-reports/layout.ts",{"./model":model,"./report-text":reportText});
-  const draft={...baseDraft,student:{name:"Example learner",avatar:"girl",assignedArabicClass:"Not in scope"},enrolledDepartments:["seerah","life-skills"],evaluations:[{department:"arabic",departmentLabel:"Arabic & Tajweed",remarks:"Unauthorized Arabic review"},{department:"seerah",departmentLabel:"Seerah & Tarbiyah",character:"Usually demonstrated",remarks:"Original teacher review"}],community:{qabilaName:"Example Qabila",netPoints:50,badges:[{title:"Teamwork",reason:"Supports classmates"}],weeklyRecognition:[{title:"Mumina of the Week",reason:"Positive contribution"}],sunnah:{recordedDays:2,recordedPoints:25,submissionCredit:10,taskCredit:15},fardh:{recordedDays:3,recordedPoints:25,markedComplete:12,recordedOpportunities:15,prayers:[{prayer:"Fajr",markedComplete:2,recorded:3}]}},closingNote:"Keep learning."};
+  const draft={...baseDraft,student:{name:"Example learner",avatar:"girl",assignedArabicClass:"Not in scope"},enrolledDepartments:["seerah","life-skills"],evaluations:[{department:"arabic",departmentLabel:"Arabic & Tajweed",community:"Proactive and supportive",remarks:"Unauthorized Arabic review"},{department:"seerah",departmentLabel:"Seerah & Tarbiyah",character:"Usually demonstrated",community:"Actively participates",remarks:"Original teacher review"}],community:{qabilaName:"Example Qabila",netPoints:50,badges:[{title:"Teamwork",reason:"Supports classmates"}],weeklyRecognition:[{title:"Mumina of the Week",reason:"Positive contribution"}],sunnah:{recordedDays:2,recordedPoints:25,submissionCredit:10,taskCredit:15},fardh:{recordedDays:3,recordedPoints:25,markedComplete:12,recordedOpportunities:15,prayers:[{prayer:"Fajr",markedComplete:2,recorded:3}]}},closingNote:"Keep learning."};
   const pages=layout.layoutStudentReport(draft);
   const text=pages.flatMap(page=>page.commands.filter(c=>c.type==="text").map(c=>c.text)).join(" ");
   assert.equal(pages.length,2);
   assert.doesNotMatch(text,/Unauthorized Arabic review|Not in scope|Arabic & Tajweed/);
-  for(const phrase of ["Seerah & Tarbiyah","Leadership & Life Skills","Original teacher review","Sunnah tracker","Fardh tracker","Fajr 2/3","12/15 prayers marked complete in logs","Rewards are not worship grades","Teamwork","Supports classmates","Mumina of the Week","Positive contribution"])assert.ok(text.includes(phrase),phrase);
+  for(const phrase of ["Seerah & Tarbiyah","Leadership & Life Skills","Original teacher review","Sunnah tracker","Fardh tracker","Fajr","2/3","12 of 15 prayer entries marked complete","Rewards are not worship grades","Teamwork","Supports classmates","Mumina of the Week","Positive contribution"])assert.ok(text.includes(phrase),phrase);
   assert.ok(pages[0].commands.some(c=>c.type==="avatar"&&c.kind==="girl"));
   assert.equal(pages[0].commands.find(c=>c.type==="text"&&c.text==="Progress & achievements").y,111);
   const subtitle=pages[0].commands.find(c=>c.type==="text"&&c.text==="SIX-MONTH STUDENT REPORT");
   assert.ok(subtitle.y<111-23);
-  assert.doesNotMatch(text,/80%|worship score/);
+  assert.doesNotMatch(text,/80%|worship score|days logged|Log credit/);
+  assert.match(text,/Build on your check-ins by choosing one small Sunnah habit/);
+  assert.match(text,/Your Seerah & Tarbiyah teacher noted active participation/);
+  assert.doesNotMatch(text,/recognised your proactive, supportive involvement/);
 });
 test("department banners distinguish reports, planners and levels without adding pages",async()=>{
   const source=await pdfLib.PDFDocument.create();
