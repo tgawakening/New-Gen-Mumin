@@ -35,7 +35,7 @@ export default async function ReportGallery({searchParams}:{searchParams:Promise
     <Link href={back} className="text-sm underline">Back to student reports</Link>
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div><h1 className="text-2xl font-bold sm:text-3xl">All Student Reports Preview</h1><p className="mt-1 text-sm text-slate-600">{workspace.campaign.term.title} · {eligible.length} eligible students</p></div>
-      <Link href={"/admin/term-reporting/pakistan-print-pack?"+new URLSearchParams({campaign})} className={linkStyle+" bg-[#214b4b] text-white"}>Prepare print packs</Link>
+      <div className="flex flex-wrap gap-2"><Link prefetch={false} href={path+"/layout-audit?"+new URLSearchParams({campaign})} className={linkStyle}>Check report layouts</Link><Link href={"/admin/term-reporting/pakistan-print-pack?"+new URLSearchParams({campaign})} className={linkStyle+" bg-[#214b4b] text-white"}>Prepare print packs</Link></div>
     </div>
     <div className="grid min-w-0 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <ReportGalleryRoster key={campaign} campaign={campaign} selected={student.id} view={view} learners={eligible.map(learner=>({id:learner.id,name:learner.name,summary:learner.coverage.map(c=>departmentLabels[c.department]).join(" · "),submitted:learner.submitted,departmentCount:learner.coverage.length}))}/>
