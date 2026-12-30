@@ -189,6 +189,7 @@ class PageFlow {
   add(block: Block, gap = 0) {
     const moved = this.ensure(block.height + gap);
     if (!moved) this.y += gap;
+    if (this.y + block.height > BOTTOM + .01) throw new Error("Report content exceeds the printable area.");
     const y = this.y;
     this.pages.at(-1)!.commands.push(...block.commands.map(command => ({ ...command, y: command.y + y })));
     this.y += block.height;
@@ -1560,4 +1561,35 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   addSection(roadmapTitle,"route",remainingRoadmap,"roadmap");
   paragraph(flow,closing,9.2,palette.teal,10,"bold");
   return flow.finish(appendedPageCount);
+}
+
+/** Deterministic preflight of the same coordinates used by the PDF renderer.
+ * Background cards, rules and borders intentionally overlap their contents.
+ * Only foreground text, icons and images are collision-tested; small glyph
+ * metric rounding differences are allowed. No student text enters diagnostics. */
+export function auditReportLayout(pages:ReportPage[]){
+  type Bounds={x:number;y:number;right:number;bottom:number;type:string};
+  const issues:{page:number;kind:string}[]=[];
+  const issue=(page:number,kind:string)=>{if(!issues.some(v=>v.page===page&&v.kind===kind))issues.push({page,kind});};
+  for(const [index,page] of pages.entries()){
+    const n=index+1,foreground:Bounds[]=[];
+    for(const c of page.commands){
+      const box:Bounds=c.type==="text"
+        ?{x:c.x,y:c.y-c.size*.76,right:c.x+measureText(c.text,c.size,c.font),bottom:c.y+c.size*.22,type:c.type}
+        :{x:c.x,y:c.y,right:c.x+c.width,bottom:c.y+("height" in c?c.height:0),type:c.type};
+      if(![box.x,box.y,box.right,box.bottom].every(Number.isFinite)||box.right<box.x||box.bottom<box.y||box.x<-.01||box.y<-.01||box.right>A4.width+.01||box.bottom>A4.height+.01){
+        issue(n,"outside A4 page");continue;
+      }
+      if(c.type==="text"&&(box.x<18||box.right>A4.width-18||box.y<18||box.bottom>824||(c.y>790&&c.y<799)))issue(n,"outside printable text area");
+      if(c.type==="text"||c.type==="icon"||c.type==="avatar"||c.type==="logo")foreground.push(box);
+    }
+    for(let i=0;i<foreground.length;i++)for(let j=i+1;j<foreground.length;j++){
+      const a=foreground[i],b=foreground[j];
+      if(a.type!=="text"&&b.type!=="text")continue;
+      const w=Math.min(a.right,b.right)-Math.max(a.x,b.x),h=Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y);
+      if(w>1.5&&h>1.5)issue(n,"foreground overlap");
+    }
+  }
+  if(!pages.length)issue(0,"empty report");
+  return issues;
 }
