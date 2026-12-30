@@ -2,7 +2,7 @@ import { fontFor, printableText, textMetrics, type ReportFont } from "./report-t
 import { recordedRatio, supportedHomeworkPercentage, validPercentage, type DepartmentAssessment, type StudentReportData, type TeacherEvaluation, type Recognition, type PrayerRecord } from "./model";
 
 export const A4 = { width: 595.276, height: 841.89 };
-const M = 35, W = A4.width - M * 2, RIGHT = M + W, BOTTOM = 785;
+const M = 35, W = A4.width - M * 2, RIGHT = M + W, BOTTOM = 789;
 // Hard minimums for every live report, independent of the density variant.
 const SECTION_GAP = 28, SUBSECTION_GAP = 14;
 // The section eyebrow, display title and icon occupy separate vertical bands.
@@ -532,7 +532,7 @@ type EvaluationRow={label:string;icon:ReportIcon;values:string[];percentage?:boo
 function liveEvaluationMatrix(flow:PageFlow,entries:TeacherEvaluation[],rows:EvaluationRow[],continued:boolean) {
   if(!rows.length)return;
   const left=116, cw=(W-left)/entries.length, pad=7;
-  const size=flow.achievementCard?8.8:flow.comfortable?9.2:9, leading=flow.achievementCard?11:flow.comfortable?12.5:12;
+  const size=flow.achievementCard?8.8:flow.comfortable?9.2:9, leading=flow.achievementCard?11.8:flow.comfortable?12.5:12;
   const deptLines=entries.map(e=>wrapText(e.departmentLabel,cw-2*pad-16,8.7,"bold"));
   const teacherLines=entries.map(e=>e.teacherName?wrapText(e.teacherName,cw-2*pad,8.1):[]);
   const headHeight=Math.max(37,...deptLines.map((lines,i)=>11+lines.length*11+teacherLines[i].length*10.5+8));
@@ -557,10 +557,10 @@ function liveEvaluationMatrix(flow:PageFlow,entries:TeacherEvaluation[],rows:Eva
       const lc=labels.slice(off,off+24), chunks=values.map(v=>v.slice(off,off+24));
       const count=Math.max(lc.length,...chunks.map(v=>v.length));
       // Consistent baseline and vertically centred labels within each row.
-      const height=Math.max(flow.achievementCard?22:flow.comfortable?32:25,count*leading+(flow.achievementCard?5:flow.comfortable?12:6));
+      const height=Math.max(flow.achievementCard?26:flow.comfortable?32:25,count*leading+(flow.achievementCard?10:flow.comfortable?12:6));
       const p=new Paint();
       p.rect(M,0,left,height,palette.offWhite,palette.border);
-      const ly=(height-lc.length*leading)/2+9.1;
+      const ly=flow.achievementCard?(height-(lc.length-1)*leading)/2+3:(height-lc.length*leading)/2+9.1;
       if(!off)p.icon(row.icon,M+pad,ly-10,12,palette.teal);
       p.lines(lc,M+pad+17,ly,9,"bold",palette.ink,leading);
       chunks.forEach((lines,i)=>{
@@ -568,7 +568,7 @@ function liveEvaluationMatrix(flow:PageFlow,entries:TeacherEvaluation[],rows:Eva
         p.rect(x,0,cw,height,palette.white,palette.border);
         p.rect(x+3,3,cw-6,height-6,style.fill,undefined,3);
         if(!row.percentage)p.rect(x+3,5,2,height-10,style.ink,undefined,1);
-        p.lines(lines,x+pad+2,(height-lines.length*leading)/2+9.1,size,row.percentage?"bold":"regular",style.ink,leading);
+        p.lines(lines,x+pad+2,flow.achievementCard?(height-(lines.length-1)*leading)/2+3:(height-lines.length*leading)/2+9.1,size,row.percentage?"bold":"regular",style.ink,leading);
       });
       rowBlocks.push(p.block(height));
     }
@@ -1242,6 +1242,110 @@ function compactHeading(title:string,icon:ReportIcon):Block {
   const p=new Paint();p.icon(icon,M,2,14,palette.teal);p.text(title,M+21,13,11.3,"bold",palette.teal);p.line(M,19,W,"#d9d4c3");return p.block(24);
 }
 
+/** Side-by-side verified assessment cards save space for clear evaluation
+ * rows without shrinking type or omitting source evidence. */
+function achievementAssessments(flow:PageFlow,assessments:DepartmentAssessment[]){
+  flow.heading("Academic assessment","Verified results",9);
+  for(let i=0;i<assessments.length;i+=2){
+    const items=assessments.slice(i,i+2),gap=8,cw=(W-gap*(items.length-1))/items.length;
+    const cards=items.map(item=>{
+      const ratio=recordedRatio(item.obtainedMarks,item.maximumMarks);
+      const score=ratio?.percentage??(validPercentage(item.percentage)?item.percentage:undefined);
+      return {item,score,label:wrapText(item.label,cw-23,9.2,"bold"),result:wrapText(assessmentText(item),cw-23,10,"bold"),evidence:item.evidence?wrapText(item.evidence,cw-23,8.3):[]};
+    });
+    const longest=Math.max(...cards.map(c=>c.label.length*11.8+c.result.length*12.4+c.evidence.length*10.8));
+    // Exceptionally lengthy evidence uses the existing full-width rows.
+    if(longest>170){liveAssessmentCards(flow,items);continue;}
+    const height=Math.max(48,...cards.map(c=>12+c.label.length*11.8+c.result.length*12.4+c.evidence.length*10.8+(c.score!==undefined?9:0)));
+    const p=new Paint();
+    cards.forEach((card,j)=>{
+      const x=M+j*(cw+gap),style=departmentStyle(card.item.department);
+      p.rect(x,0,cw,height,palette.white,palette.border,5);p.rect(x,0,3,height,style.accent);
+      p.lines(card.label,x+11,14,9.2,"bold",style.accent,11.8);
+      const resultY=14+card.label.length*11.8;
+      p.lines(card.result,x+11,resultY,10,"bold",palette.ink,12.4);
+      p.lines(card.evidence,x+11,resultY+card.result.length*12.4,8.3,"regular",palette.muted,10.8);
+      if(card.score!==undefined){
+        const trackY=height-7,trackW=cw-22;p.rect(x+11,trackY,trackW,3,palette.track,undefined,1.5);
+        if(card.score>0)p.rect(x+11,trackY,trackW*card.score/100,3,style.accent,undefined,1.5);
+      }
+    });
+    flow.add(p.block(height),i?6:0);
+  }
+}
+
+/** Retain the original planned themes, not invented personal outcomes. */
+function achievementRoadmap(data:StudentReportData):Block[]{
+  const planner=data.communityPlanner??[];
+  if(!planner.length)return [];
+  const blocks:Block[]=[];
+  for(let i=0;i<planner.length;i+=3){
+    const entries=planner.slice(i,i+3),gap=7,cw=(W-gap*(entries.length-1))/entries.length;
+    const labels=entries.map(v=>wrapText(v.month,cw-20,8.1,"bold"));
+    const topics=entries.map(v=>wrapText(v.topic,cw-20,8.8));
+    const height=Math.max(46,...topics.map((lines,j)=>12+labels[j].length*10.3+lines.length*11.3+4));
+    const p=new Paint();
+    entries.forEach((entry,j)=>{
+      const x=M+j*(cw+gap);
+      p.rect(x,0,cw,height,j===1?palette.paleTeal:palette.cream,palette.border,5);
+      p.lines(labels[j],x+10,14,8.1,"bold",palette.teal,10.3);
+      p.lines(topics[j],x+10,15+labels[j].length*10.3,8.8,"regular",palette.ink,11.3);
+    });
+    blocks.push(p.block(height));
+  }
+  return blocks;
+}
+
+function achievementRecognition(data:StudentReportData):Block[]{
+  const c=data.community;
+  if(!c)return [];
+  const items=[
+    ...(c.badges??[]).map(b=>({label:b.title,text:b.reason||"Character badge"})),
+    ...(c.weeklyRecognition??[]).map(a=>({label:a.title,text:recognitionDescription(a)})),
+    ...(c.linkedFamilyRecognition??[]).map(a=>({label:a.title,text:recognitionDescription(a,true)})),
+  ];
+  const blocks:Block[]=[];
+  const size=8.8,leading=11.5,labelWidth=138;
+  for(const item of items){
+    const labels=wrapText(item.label,labelWidth-12,9,"bold"),body=wrapText(item.text,W-labelWidth-12,size);
+    for(let off=0;off<Math.max(labels.length,body.length);off+=30){
+      const l=labels.slice(off,off+30),v=body.slice(off,off+30),p=new Paint();
+      if(off&&!l.length)l.push("Continued");
+      p.lines(l,M+3,10,9,"bold",palette.teal,leading);
+      p.lines(v,M+labelWidth,10,size,"regular",palette.ink,leading);
+      blocks.push(p.block(Math.max(l.length,v.length)*leading+5));
+    }
+  }
+  const participation=c.participation;
+  const facts=participation?[
+    participation.classEvents!==undefined?number(participation.classEvents)+(participation.classEvents===1?" class participation session":" class participation sessions"):"",
+    participation.qabilaChatDays!==undefined?number(participation.qabilaChatDays)+(participation.qabilaChatDays===1?" day contributing to Qabila chat":" days contributing to Qabila chat"):"",
+    participation.communityChatDays!==undefined?number(participation.communityChatDays)+(participation.communityChatDays===1?" day contributing to community chat":" days contributing to community chat"):"",
+    participation.otherRecorded,
+  ].filter(Boolean):[];
+  // Translate one actual submitted observation into natural, attributed
+  // feedback rather than inferring behaviour from reward/attendance counts.
+  const observed=data.evaluations.filter(e=>!data.enrolledDepartments||data.enrolledDepartments.includes(e.department));
+  const order=["Proactive and supportive","Actively participates","Participates occasionally","Requires encouragement"];
+  const observation=order.map(value=>observed.find(e=>e.community===value)).find(Boolean);
+  const observationText=observation?.community==="Proactive and supportive"?" recognised your proactive, supportive involvement.":
+    observation?.community==="Actively participates"?" noted active participation.":
+    observation?.community==="Participates occasionally"?" noted occasional participation. Try taking a small role in a group activity.":
+    observation?.community==="Requires encouragement"?" identified participation as an area to encourage. Start with one small group activity.":"";
+  const impression=observation&&observationText?"Your "+observation.departmentLabel+" teacher"+observationText:"";
+  if(facts.length||impression){
+    const text=[impression,facts.length?"Participation: "+facts.join(" · ")+".":"",!impression?"Keep finding ways to take part and support others.":""].filter(Boolean).join(" ");
+    const lines=wrapText(text,W-22,size);
+    for(let i=0;i<lines.length;i+=30){
+      const p=new Paint(),chunk=lines.slice(i,i+30),height=14+chunk.length*leading;
+      p.rect(M,0,W,height,palette.offWhite,palette.border,4);p.lines(chunk,M+11,13,size,"regular",palette.ink,leading);
+      blocks.push(p.block(height));
+    }
+  }
+
+  return blocks;
+}
+
 function achievementStrip(data:StudentReportData):Block[] {
   const c=data.community;
   if(!c)return [];
@@ -1270,7 +1374,7 @@ function achievementStrip(data:StudentReportData):Block[] {
     const contributions=c.contributions;
     for(let i=0;i<contributions.length;i+=6){
       const p=new Paint(),cw=W/2,entries=contributions.slice(i,i+6);
-      p.text(i?"CONTRIBUTIONS · CONTINUED":"CONTRIBUTION POINTS",M,10,7.7,"bold",palette.muted);
+      p.text(i?"YOUR CONTRIBUTIONS · CONTINUED":"YOUR CONTRIBUTIONS",M,10,7.8,"bold",palette.teal);
       let y=17;
       for(let j=0;j<entries.length;j+=2){
         const group=entries.slice(j,j+2);
@@ -1290,35 +1394,56 @@ function achievementStrip(data:StudentReportData):Block[] {
   const trackers=[{label:"Sunnah tracker",icon:"sun" as const,t:c.sunnah},{label:"Fardh tracker",icon:"clock" as const,t:c.fardh}]
     .filter(({t})=>t&&([t.recordedDays,t.recordedPoints,t.markedComplete,t.recordedOpportunities].some(n=>n!==undefined)||("prayers" in t&&!!t.prayers?.length)||("submissionCredit" in t&&t.submissionCredit!==undefined)||("taskCredit" in t&&t.taskCredit!==undefined)));
   if(trackers.length){
-    const p=new Paint(),gap=7,cw=(W-gap*(trackers.length-1))/trackers.length;
+    const p=new Paint(),gap=9,cw=(W-gap*(trackers.length-1))/trackers.length;
     const tiles=trackers.map(({label,icon,t})=>{
-      const tracker=t! as NonNullable<NonNullable<StudentReportData["community"]>["sunnah"]> & NonNullable<NonNullable<StudentReportData["community"]>["fardh"]>, lines:string[]=[];
-      const metrics=[tracker.recordedDays!==undefined?number(tracker.recordedDays)+" days logged":"",tracker.recordedPoints!==undefined?number(tracker.recordedPoints)+" reward points":""].filter(Boolean).join(" · ");
-      if(metrics)lines.push(metrics);
+      const tracker=t! as NonNullable<NonNullable<StudentReportData["community"]>["sunnah"]> & NonNullable<NonNullable<StudentReportData["community"]>["fardh"]>;
+      const days=tracker.recordedDays!==undefined?number(tracker.recordedDays)+(tracker.recordedDays===1?" day shared":" days shared"):"";
+      const points=tracker.recordedPoints!==undefined?number(tracker.recordedPoints)+" reward points":"";
+      const headline=wrapText([days,points].filter(Boolean).join(" · ")||"Shared habit check-ins",cw-22,10,"bold");
       const ratio=recordedRatio(tracker.markedComplete,tracker.recordedOpportunities);
-      if(ratio)lines.push(number(ratio.numerator)+"/"+number(ratio.denominator)+(icon==="clock"?" prayers":" tasks")+" marked complete in logs");
-      if("submissionCredit" in tracker||"taskCredit" in tracker){
-        const credits=[tracker.submissionCredit!==undefined?"Log credit: "+number(tracker.submissionCredit):"",tracker.taskCredit!==undefined?"Task credit: "+number(tracker.taskCredit):""].filter(Boolean);
-        if(credits.length)lines.push(credits.join(" · "));
+      const lines:string[]=[];
+      if(ratio)lines.push(number(ratio.numerator)+" of "+number(ratio.denominator)+(icon==="clock"?" prayer entries":" task entries")+" marked complete");
+      if(tracker.submissionCredit!==undefined||tracker.taskCredit!==undefined){
+        lines.push([tracker.submissionCredit!==undefined?number(tracker.submissionCredit)+" for check-ins":"",tracker.taskCredit!==undefined?number(tracker.taskCredit)+" for tasks":""].filter(Boolean).join(" · "));
       }
-      if("prayers" in tracker&&tracker.prayers?.length)lines.push(tracker.prayers.map(r=>r.prayer+" "+number(r.markedComplete)+"/"+number(r.recorded)).join(" · "));
-      return {label,icon,lines:lines.flatMap(line=>wrapText(line,cw-20,8.8))};
+      const prayers=tracker.prayers??[];
+      // Pair every prayer name with its own count so numbers never hang alone
+      // on a new line. The ratios refer only to submitted check-ins.
+      const prayerGroups: {prayer:string;value:string}[][]=[];
+      for(let i=0;i<prayers.length;i+=5)prayerGroups.push(prayers.slice(i,i+5).map(r=>({prayer:r.prayer,value:number(r.markedComplete)+"/"+number(r.recorded)})));
+      const prayerRows=prayerGroups.map(group=>{
+        const tileW=(cw-22)/group.length;
+        const items=group.map(r=>({label:wrapText(r.prayer,tileW-5,7.6),value:wrapText(r.value,tileW-5,8.3,"bold")}));
+        const labelLines=Math.max(...items.map(r=>r.label.length)),valueLines=Math.max(...items.map(r=>r.value.length));
+        return {items,tileW,labelLines,height:labelLines*9.2+valueLines*10.3+2};
+      });
+      return {label,icon,headline,lines:lines.flatMap(line=>wrapText(line,cw-22,8.8)),prayerRows};
     });
-    const height=Math.max(46,...tiles.map(t=>27+t.lines.length*11.3));
-    tiles.forEach((tile,i)=>{const x=M+i*(cw+gap);p.rect(x,0,cw,height,tile.icon==="sun"?palette.cream:palette.paleTeal,palette.border,5);p.icon(tile.icon,x+10,7,13,palette.teal);p.text(tile.label,x+29,17,10,"bold",palette.teal);p.lines(tile.lines,x+10,32,8.8,"regular",palette.ink,11.3);});
-    const note=wrapText("Self/family-reported entries only. Rewards are not worship grades. Missing logs do not mean missed prayers or lack of effort.",W,7.8);
-    p.lines(note,M,height+11,7.8,"regular",palette.muted,10);
-    blocks.push(p.block(height+note.length*10+5));
+    const height=Math.max(49,...tiles.map(t=>25+t.headline.length*12+t.lines.length*11.4+t.prayerRows.reduce((sum,r)=>sum+r.height,0)+8));
+    tiles.forEach((tile,i)=>{
+      const x=M+i*(cw+gap);
+      p.rect(x,0,cw,height,tile.icon==="sun"?palette.cream:palette.paleTeal,palette.border,5);
+      p.icon(tile.icon,x+10,7,13,palette.teal);p.text(tile.label,x+29,17,10,"bold",palette.teal);
+      p.lines(tile.headline,x+11,32,10,"bold",palette.teal,12);
+      p.lines(tile.lines,x+11,32+tile.headline.length*12,8.8,"regular",palette.ink,11.4);
+      let y=32+tile.headline.length*12+tile.lines.length*11.4;
+      for(const row of tile.prayerRows){
+        row.items.forEach((entry,j)=>{
+          const tx=x+11+j*row.tileW+row.tileW/2;
+          entry.label.forEach((label,k)=>p.text(label,tx,y+k*9.2,7.6,"regular",palette.muted,"center"));
+          entry.value.forEach((value,k)=>p.text(value,tx,y+row.labelLines*9.2+k*10.3,8.3,"bold",palette.teal,"center"));
+        });
+        y+=row.height;
+      }
+    });
+    const personalStep=trackers.length>1?"Build on your check-ins by choosing one small Sunnah habit and keeping a steady prayer routine.":trackers[0].icon==="sun"?"Choose one Sunnah habit to practise each day, and celebrate the small steps.":"Use your prayer check-ins to support a steady routine, one day at a time.";
+    const encouragement=wrapText(personalStep,W,8.7,"bold");
+    p.lines(encouragement,M,height+13,8.7,"bold",palette.teal,11);
+    const note=wrapText("Self/family-reported check-ins only. Rewards are not worship grades. Missing entries do not mean missed prayers or lack of effort.",W,7.8);
+    p.lines(note,M,height+15+encouragement.length*11,7.8,"regular",palette.muted,10);
+    blocks.push(p.block(height+17+encouragement.length*11+note.length*10));
   }
-  const badges=[...new Set((c.badges??[]).map(b=>b.title))];
-  const awards=[...(c.weeklyRecognition??[]).map(a=>a.title+(a.count&&a.count>1?" × "+a.count:"")),...(c.linkedFamilyRecognition??[]).map(a=>a.title+" (linked family recognition)"+(a.count&&a.count>1?" × "+a.count:""))];
-  const participation=c.participation;
-  const lines=[badges.length?"Badges: "+badges.join(" · "):"",awards.length?"Recognition: "+awards.join(" · "):"",participation?[participation.qabilaChatDays!==undefined?number(participation.qabilaChatDays)+" active Qabila chat days":"",participation.communityChatDays!==undefined?number(participation.communityChatDays)+" active community chat days":"",participation.classEvents!==undefined?number(participation.classEvents)+" recorded class participation sessions":"",participation.otherRecorded].filter(Boolean).join(" · "):""].filter(Boolean);
-  const wrapped=lines.flatMap(line=>wrapText(line,W-25,8.8));
-  for(let i=0;i<wrapped.length;i+=24){
-    const p=new Paint(),chunk=wrapped.slice(i,i+24),height=14+chunk.length*11.5;
-    p.rect(M,0,W,height,palette.offWhite,palette.border,4);p.lines(chunk,M+12,13,8.8,"regular",palette.ink,11.5);blocks.push(p.block(height));
-  }
+
   return blocks;
 }
 
@@ -1333,13 +1458,13 @@ function achievementRemark(e:TeacherEvaluation,body:string[],size:number,leading
   return p.block(height);
 }
 
-function achievementFeedback(flow:PageFlow, evaluations:TeacherEvaluation[]){
+function achievementFeedback(flow:PageFlow, evaluations:TeacherEvaluation[],reserve=0){
   const remarks=evaluations.filter(e=>e.remarks?.trim());
   if(!remarks.length){paragraph(flow,"No teacher remarks recorded for this term.",9,palette.muted);return;}
   // Prefer a single readable back page. Never shorten the original review.
   const variants=[{size:10.5,leading:14},{size:10,leading:13.3},{size:9.3,leading:12.4}];
   const plans=variants.map(v=>({...v,items:remarks.map(e=>({e,lines:wrapText(e.remarks!,W-26,v.size)}))}));
-  const plan=plans.find(v=>v.items.reduce((sum,{e,lines})=>sum+achievementRemark(e,lines,v.size,v.leading).height+8,0)<=BOTTOM-flow.y)??plans.at(-1)!;
+  const plan=plans.find(v=>v.items.reduce((sum,{e,lines})=>sum+achievementRemark(e,lines,v.size,v.leading).height+8,0)<=BOTTOM-flow.y-reserve)??plans.at(-1)!;
   const freshY=134+wrapText(flow.data.student.name,W,10,"bold").length*12;
   for(const {e,lines} of plan.items){
     let off=0;
@@ -1365,8 +1490,8 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   const assessments=data.assessments.filter(item=>inScope(item.department)&&(!!recordedRatio(item.obtainedMarks,item.maximumMarks)?.denominator||validPercentage(item.percentage)||!!item.qualitativeResult));
   flow.start("academic");
   flow.add(achievementIdentity(data));
-  if(assessments.length)liveAssessmentCards(flow,assessments);
-  else paragraph(flow,"No verified academic assessment recorded for this term.",8.8,palette.muted,4);
+  if(assessments.length)achievementAssessments(flow,assessments);
+  else paragraph(flow,"No verified academic assessment recorded for this term.",8.8,palette.muted,6);
   for(let i=0;i<evaluations.length;i+=3){
     const entries=evaluations.slice(i,i+3);
     const rows:EvaluationRow[]=[
@@ -1380,44 +1505,59 @@ export function layoutStudentReport(data:StudentReportData, appendedPageCount=0)
   }
   if(!evaluations.length)paragraph(flow,"No submitted teacher evaluation recorded for this term.",8.8,palette.muted,4);
   const homework=recordedRatio(data.homework?.submitted,data.homework?.assigned);
-  if(homework||data.homeworkSubmittedCount!==undefined)paragraph(flow,homework? "Recorded homework: "+number(homework.numerator)+" / "+number(homework.denominator)+" assignments submitted"+(homework.percentage!==undefined?" ("+percent(homework.percentage)+")":"")+".":"Recorded homework: "+number(data.homeworkSubmittedCount)+" distinct assignments submitted.",8.8,palette.teal,5,"bold");
-  const community=achievementStrip(data), deferred:Block[]=[];
+  if(homework||data.homeworkSubmittedCount!==undefined)paragraph(flow,homework? "Homework: "+number(homework.numerator)+" / "+number(homework.denominator)+" assignments submitted"+(homework.percentage!==undefined?" ("+percent(homework.percentage)+")":"")+".":"Homework: "+number(data.homeworkSubmittedCount)+" assignments submitted through the portal.",8.8,palette.teal,9,"bold");
+  const community=achievementStrip(data), deferred:Block[]=[], roadmap=achievementRoadmap(data),recognition=achievementRecognition(data);
+  const roadmapTitle="Community Building roadmap | "+(data.plannerPeriod??"Next term");
+  let roadmapOnFront=false;
+  const roadmapRequired=roadmap.length?compactHeading(roadmapTitle,"route").height+7+roadmap.reduce((sum,b)=>sum+b.height+4,0):0;
+  // The shared roadmap is a compact row of future goals. Use available front
+  // page space before sending the lengthier evidence and recognition to page 2.
+  const tryFrontRoadmap=()=>{
+    const heading=compactHeading(roadmapTitle,"route");
+    if(!roadmap.length||roadmapOnFront||flow.y+roadmapRequired>BOTTOM)return;
+    flow.add(heading,7);
+    flow.pages.at(-1)!.sectionStarts.push("roadmap");
+    for(const block of roadmap)flow.add(block,4);
+    roadmapOnFront=true;
+  };
   if(community.length){
     const heading=compactHeading("Character & community achievements","people");
-    if(flow.y+heading.height+community[0].height+12<=BOTTOM){
-      flow.add(heading,8);
+    if(flow.y+heading.height+community[0].height+18<=BOTTOM){
+      flow.add(heading,13);
       flow.pages.at(-1)!.sectionStarts.push("community");
-      for(const block of community){
-        if(deferred.length||flow.y+block.height+5>BOTTOM)deferred.push(block);
+      flow.add(community[0],5);
+      // Reserve the future plan as a final row where possible; fill spare
+      // space first with community evidence in its original order.
+      const reserveRoadmap=flow.y+roadmapRequired<=BOTTOM?roadmapRequired:0;
+      for(const block of community.slice(1)){
+        if(deferred.length||flow.y+block.height+5+reserveRoadmap>BOTTOM)deferred.push(block);
         else flow.add(block,5);
       }
+      tryFrontRoadmap();
     }else deferred.push(...community);
   }
-  if(!community.length)paragraph(flow,"No verified community activity or recognition recorded for this term.",8.8,palette.muted,5);
-  // The reverse starts with personal remarks rather than repeating curriculum.
-  flow.start("feedback");
-  achievementFeedback(flow,evaluations);
-  if(deferred.length){
-    flow.ensure(24+deferred[0].height+14);flow.add(compactHeading("Character & community achievements","people"),10);
-    if(!flow.pages.at(-1)!.sectionStarts.includes("community"))flow.pages.at(-1)!.sectionStarts.push("community");
-    for(const block of deferred)flow.add(block,5);
-  }
-  // Recognition titles appear in the summary; keep original reasons.
-  const details=[
-    ...(data.community?.badges??[]).filter(b=>b.reason).map(b=>({label:b.title,description:b.reason!})),
-    ...(data.community?.weeklyRecognition??[]).filter(a=>a.reason||a.week||a.childPointsNote).map(a=>({label:a.title,description:recognitionDescription(a)})),
-    ...(data.community?.linkedFamilyRecognition??[]).filter(a=>a.reason||a.week||a.childPointsNote).map(a=>({label:a.title,description:recognitionDescription(a,true)})),
-  ];
-  if(details.length){
-    flow.ensure(45);flow.add(compactHeading("Recognition highlights","award"),9);
-    for(const detail of details)labelledText(flow,detail.label,detail.description,{labelWidth:133,size:8.8,gap:3});
-  }
+  if(!community.length&&!recognition.length)paragraph(flow,"No verified community activity or recognition recorded for this term.",8.8,palette.muted,8);
+  if(!roadmapOnFront)tryFrontRoadmap();
+  // Plan the reverse before selecting a comfortable review typography. Extra
+  // long records continue naturally; never change the physical A4 sheet size.
+  const remainingRoadmap=roadmapOnFront?[]:roadmap;
   const closing=data.closingNote??"Keep seeking beneficial knowledge and putting your learning into practice.";
-  const lines=wrapText(closing,W-24,9.4),height=29+lines.length*12;
-  if(height<=BOTTOM-160){
-    const p=new Paint();p.rect(M,0,W,height,palette.cream,"#e1d6b5",5);p.icon("heart",M+12,7,13,palette.gold);
-    p.text("A note to our learner",M+32,17,10,"bold",palette.teal);p.lines(lines,M+12,30,9.4,"regular",palette.ink,12);
-    flow.add(p.block(height),11);
-  }else paragraph(flow,closing,9.4,palette.teal,11);
+  const lines=wrapText(closing,W,9.2),closingHeight=lines.length*12+5;
+  const sectionHeight=(blocks:Block[])=>blocks.length?34+blocks.reduce((sum,b)=>sum+b.height+5,0):0;
+  const reserve=sectionHeight(deferred)+sectionHeight(recognition)+sectionHeight(remainingRoadmap)+closingHeight+8;
+  flow.start("feedback");
+  achievementFeedback(flow,evaluations,reserve);
+  const addSection=(title:string,icon:ReportIcon,blocks:Block[],section?:"community"|"roadmap")=>{
+    if(!blocks.length)return;
+    const heading=compactHeading(title,icon);
+    flow.ensure(heading.height+blocks[0].height+15);
+    flow.add(heading,10);
+    if(section&&!flow.pages.at(-1)!.sectionStarts.includes(section))flow.pages.at(-1)!.sectionStarts.push(section);
+    for(const block of blocks)flow.add(block,5);
+  };
+  addSection("Everyday habits & community progress","people",deferred,"community");
+  addSection("Recognition & participation","award",recognition,"community");
+  addSection(roadmapTitle,"route",remainingRoadmap,"roadmap");
+  paragraph(flow,closing,9.2,palette.teal,10,"bold");
   return flow.finish(appendedPageCount);
 }
